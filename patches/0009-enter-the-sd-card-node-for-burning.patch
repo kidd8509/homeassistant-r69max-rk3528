@@ -1,0 +1,37 @@
+From f14a23165b706d9a9b2fe84e87de7d3e6d011fb8 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Thu, 26 Nov 2026 06:25:43 +0800
+Subject: [PATCH 09/10] enter the sd card node for burning
+
+---
+ burning_haos_sd.sh | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/burning_haos_sd.sh b/burning_haos_sd.sh
+index af83c642e..e0ffd5819 100755
+--- a/burning_haos_sd.sh
++++ b/burning_haos_sd.sh
+@@ -8,7 +8,7 @@ set -euo pipefail
+   test "$(lsblk -dn -o TYPE "$card")" = disk
+   lsblk -o PATH,SIZE,TYPE,MODEL,MOUNTPOINT "$card"
+   if lsblk -nr -o MOUNTPOINT "$card" | grep -q '[^[:space:]]'; then
+-    echo "目标还有已挂载的分区，请先卸载。" >&2
++    echo "please umount the partitions firstly of your target disk" >&2
+     exit 1
+   fi
+ 
+@@ -17,9 +17,9 @@ set -euo pipefail
+   bytes=$(stat -c %s "$image")
+   test "$(sudo blockdev --getsize64 "$card")" -ge "$bytes"
+ 
+-  read -r -p "输入目标整盘设备路径确认覆盖: " confirm
++  read -r -p "please enter your partition device(eg./dev/sxx):" confirm
+   test "$confirm" = "$card"
+   sudo dd if="$image" of="$card" bs=4M status=progress conv=fsync
+   sudo blockdev --flushbufs "$card"
+   sudo cmp -n "$bytes" "$image" "$card"
+-  echo "读回校验通过"
++  echo "read and verification success!!"
+-- 
+2.25.1
+

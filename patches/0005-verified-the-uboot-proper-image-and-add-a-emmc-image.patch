@@ -1,0 +1,340 @@
+From 0f3dc6821f38ae4dc3b8dbf4006868dcf9afc028 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Mon, 16 Nov 2026 16:48:03 +0800
+Subject: [PATCH 05/10] verified the uboot-proper image and add a emmc image
+ build script,left issue: the install emmc script not included
+
+---
+ build-emmc-image.sh                           | 79 +++++++++++++++++++
+ .../board/rockchip/rk3528_r69max/haos-hook.sh | 16 +++-
+ .../rk3528_r69max/install-emmc-image.sh       | 63 +++++++++++++++
+ .../rk3528_r69max/uboot-proper/handoff.ush    | 16 ++++
+ .../rk3528_r69max/uboot-proper/proper.sha256  |  1 +
+ .../uboot-proper/r69max-rk3528-auto_defconfig | 44 +++++++++++
+ .../uboot-proper/rk3528-r69max.dts            | 49 ++++++++++++
+ 7 files changed, 265 insertions(+), 3 deletions(-)
+ create mode 100755 build-emmc-image.sh
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/handoff.ush
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/proper.sha256
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
+
+diff --git a/build-emmc-image.sh b/build-emmc-image.sh
+new file mode 100755
+index 000000000..5390ccf67
+--- /dev/null
++++ b/build-emmc-image.sh
+@@ -0,0 +1,79 @@
++#!/usr/bin/env bash
++set -euo pipefail
++export LC_ALL=C
++
++cd "$(dirname "$0")"
++repo=$PWD
++board=$repo/buildroot-external/board/rockchip/rk3528_r69max
++out=$repo/output_rk3528_r69max
++cache=${CACHE_DIR:-$HOME/hassos-cache}
++if [[ $# != 2 ]]; then
++    echo "Usage: $0 HAOS_IMG_XZ NEW_BUNDLE_DIRECTORY" >&2
++    exit 2
++fi
++input=$(realpath "$1")
++bundle=$(realpath -m "$2")
++[[ -f $input && ! -e $bundle ]]
++work=$(mktemp -d "$(dirname "$bundle")/.r69-emmc.XXXXXX")
++trap 'rm -rf "$work"' EXIT
++mkdir "$work/package"
++tar -xf "$cache/dl/uboot/u-boot-2026.04.tar.bz2" -C "$work"
++src=$work/u-boot-2026.04
++sed 's/setenv devnum 1; if fatload mmc 1:1/setenv devnum 0; if fatload mmc 0:1/' \
++    "$board/uboot-proper/r69max-rk3528-auto_defconfig" > "$src/configs/r69max-rk3528_defconfig"
++cp "$board/uboot-proper/rk3528-r69max.dts" "$src/arch/arm/dts/"
++docker run --rm --user "$(id -u):$(id -g)" --entrypoint /bin/bash \
++    -v "$repo:/build:ro" -v "$src:/work" hassos:local -ec '
++cd /work
++export CROSS_COMPILE=/build/output_rk3528_r69max/host/bin/aarch64-buildroot-linux-gnu-
++export PATH=/build/output_green/host/bin:$PATH
++export BISON_PKGDATADIR=/build/output_green/host/share/bison
++make r69max-rk3528_defconfig
++grep -q "setenv devnum 0; if fatload mmc 0:1" .config
++make -j4 HOSTCFLAGS="-I/build/output_green/host/include" HOSTLDFLAGS="-L/build/output_green/host/lib -Wl,-rpath,/build/output_green/host/lib" u-boot.bin
++tools/mkimage -A arm64 -O u-boot -T standalone -C none -a 0x00800000 -e 0x00800000 -n "R69MAX eMMC U-Boot proper" -d u-boot.bin u-boot-r69max-auto.img
++'
++python3 - "$board/uboot-proper/handoff.ush" "$src" <<'PY'
++from pathlib import Path
++import sys
++import zlib
++
++source, directory = map(Path, sys.argv[1:])
++image = (directory / "u-boot-r69max-auto.img").read_bytes()
++crc = zlib.crc32(image)
++swapped = int.from_bytes(crc.to_bytes(4, "big"), "little")
++script = source.read_text()
++for old, new in (
++    ("mmc 1:1", "mmc 0:1"),
++    ("0xa4d10", f"{len(image):#x}"),
++    ("0x35fbcbcb", f"{crc:#010x}"),
++    ("0xcbcbfb35", f"{swapped:#010x}"),
++):
++    if old not in script:
++        raise SystemExit(f"Expected handoff template value: {old}")
++    script = script.replace(old, new)
++(directory / "handoff-emmc.ush").write_text(script)
++PY
++cp "$board/uboot-boot.ush" "$src/slot-a.ush"
++docker run --rm --user "$(id -u):$(id -g)" --entrypoint /bin/bash \
++    -v "$src:/work" -v "$repo:/build:ro" hassos:local -ec '
++cd /work
++export LD_LIBRARY_PATH=/build/output_green/host/lib
++tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX eMMC handoff" -d handoff-emmc.ush boot.scr
++tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX HAOS slot A" -d slot-a.ush haos-boot.scr
++cp haos-boot.scr boot-vendor.scr
++'
++image=$work/package/haos-r69max-emmc.img
++xz -dc "$input" > "$image"
++[[ $(sgdisk -i 1 "$image" | awk '/^First sector:/{print $3}') = 32768 ]]
++fat="$image@@16777216"
++for f in boot.scr boot-vendor.scr haos-boot.scr u-boot-r69max-auto.img; do
++    mcopy -o -i "$fat" "$src/$f" "::/$f"
++done
++sgdisk --resize-table=32 --move-second-header "$image"
++sgdisk --verify "$image"
++[[ $(sgdisk --print "$image" | awk '/Partition table holds up to/{print $6}') = 32 ]]
++cp "$board/install-emmc-image.sh" "$work/package/"
++(cd "$work/package" && sha256sum haos-r69max-emmc.img install-emmc-image.sh > SHA256SUMS)
++mv "$work/package" "$bundle"
++printf 'U disk bundle: %s\n' "$bundle"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+index 118a6bb5a..435f8250f 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
++++ b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+@@ -12,9 +12,19 @@ function haos_pre_image() {
+     fi
+     cp "${loader_dir}/idbloader.img" "${loader_dir}/u-boot.itb" "${BINARIES_DIR}/"
+ 
+-    # The captured U-Boot is used for slot A bring-up with a raw kernel on FAT.
+-    cp "${BINARIES_DIR}/boot.scr" "${BINARIES_DIR}/rk3528-r69max.dtb" \
+-       "${BINARIES_DIR}/Image" "${boot_data}/"
++    # The staged proper and the handoff script share a fixed CRC and load address.
++    local proper_dir="${BOARD_DIR}/uboot-proper"
++    if ! (cd "${loader_dir}" && sha256sum --check "${proper_dir}/proper.sha256"); then
++        echo "Expected verified R69MAX U-Boot proper in ${loader_dir}" >&2
++        return 1
++    fi
++
++    cp "${loader_dir}/u-boot-r69max-auto.img" "${boot_data}/"
++    cp "${BINARIES_DIR}/boot.scr" "${boot_data}/boot-vendor.scr"
++    cp "${BINARIES_DIR}/boot.scr" "${boot_data}/haos-boot.scr"
++    cp "${BINARIES_DIR}/rk3528-r69max.dtb" "${BINARIES_DIR}/Image" "${boot_data}/"
++    "${HOST_DIR}/bin/mkimage" -A arm64 -O linux -T script -C none \
++        -n "R69MAX proper handoff" -d "${proper_dir}/handoff.ush" "${boot_data}/boot.scr"
+ }
+ 
+ function haos_post_image() {
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh b/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
+new file mode 100644
+index 000000000..c90dc2fde
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
+@@ -0,0 +1,63 @@
++#!/bin/sh
++set -eu
++export LC_ALL=C
++
++fail() { printf '%s\n' "$*" >&2; exit 1; }
++
++[ "$(id -u)" = 0 ] || fail "Run from the HAOS host root shell."
++[ "$#" = 1 ] || fail "Usage: sh install-emmc-image.sh /dev/mmcblkN"
++case "$1" in /dev/mmcblk[0-9]*) target=$1 ;; *) fail "Expected an eMMC user area device." ;; esac
++[ -b "$target" ] || fail "Target is not a block device."
++name=${target#/dev/}
++[ "$(lsblk -dn -o TYPE "$target")" = disk ] || fail "Target is not a whole disk."
++[ "$(cat "/sys/class/block/$name/device/type")" = MMC ] || fail "Target is not eMMC."
++boot=$(findmnt -n -o SOURCE /mnt/boot)
++boot_disk=$(lsblk -dn -o PKNAME "$boot")
++[ "$(cat "/sys/class/block/$boot_disk/device/type")" = SD ] || fail "Boot HAOS from SD first."
++for mount_path in /mnt/data /mnt/overlay; do
++    source=$(findmnt -n -o SOURCE --mountpoint "$mount_path")
++    [ "$(lsblk -dn -o PKNAME "$source")" = "$boot_disk" ] || fail "$mount_path is not on the boot SD."
++done
++if lsblk -nr -o MOUNTPOINTS "$target" | grep -q '[^[:space:]]'; then
++    fail "Unmount all target partitions and disable any target swap first."
++fi
++for device in $(lsblk -nr -o KNAME "$target"); do
++    [ -z "$(ls -A "/sys/class/block/$device/holders")" ] || fail "$device is in use."
++done
++
++cd "$(dirname "$0")"
++sha256sum -c SHA256SUMS
++image=haos-r69max-emmc.img
++[ "$(blockdev --getss "$target")" -eq 512 ] || fail "Expected 512-byte logical sectors."
++[ "$(blockdev --getsize64 "$target")" -ge "$(stat -c %s "$image")" ] || fail "Target is too small."
++first=$(sgdisk -i 1 "$image" | awk '/^First sector:/{print $3}')
++last=$(sgdisk -i 8 "$image" | awk '/^Last sector:/{print $3}')
++[ "$first" = 32768 ] && [ "$last" -gt "$first" ] || fail "Unexpected image partition boundaries."
++offset=$((first * 512))
++bytes=$(((last + 1 - first) * 512))
++cid=$(cat "/sys/class/block/$name/device/cid")
++[ -n "$cid" ] || fail "Could not read target CID."
++lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS "$target"
++printf 'This replaces all partitions on %s. Type its CID %s to continue: ' "$target" "$cid"
++read -r confirmation
++[ "$confirmation" = "$cid" ] || fail "Target confirmation did not match."
++
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++dd if="$target" of="$tmp/loader.before" bs=512 skip=34 count=$((first - 34)) status=none
++printf '%s\n' 'Writing HAOS partitions and verifying data...'
++dd if="$image" of="$target" bs=4M skip="$offset" seek="$offset" count="$bytes" \
++    iflag=skip_bytes,count_bytes oflag=seek_bytes conv=notrunc,fsync
++blockdev --flushbufs "$target"
++cmp -n "$bytes" "$image" "$target" "$offset" "$offset"
++printf '%s\n' 'Installing GPT and assigning distinct eMMC partition UUIDs...'
++sgdisk --replicate="$target" "$image"
++sgdisk --move-second-header --randomize-guids "$target"
++sync
++blockdev --flushbufs "$target"
++cmp -n $(((first - 34) * 512)) "$tmp/loader.before" "$target" 0 $((34 * 512))
++verify=$(sgdisk --verify "$target")
++printf '%s\n' "$verify"
++printf '%s\n' "$verify" | grep -q "No problems found" || fail "GPT verification failed."
++sgdisk --print "$target"
++printf '%s\n' 'Installation verified. Shut down, remove SD and USB, then power on.'
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/handoff.ush b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/handoff.ush
+new file mode 100644
+index 000000000..cf8e31044
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/handoff.ush
+@@ -0,0 +1,16 @@
++mw.b 0x007fffc0 0 0xa4d10
++if fatload mmc 1:1 0x007fffc0 u-boot-r69max-auto.img; then
++    mw.l 0x06000000 0
++    if crc32 0x007fffc0 0xa4d10 0x06000000; then
++        mw.l 0x06000004 0x35fbcbcb
++        mw.l 0x06000008 0xcbcbfb35
++        if cmp.l 0x06000000 0x06000004 1 || cmp.l 0x06000000 0x06000008 1; then
++            echo "R69MAX: starting U-Boot proper"
++            go 0x00800000
++        fi
++    fi
++fi
++echo "R69MAX: falling back to vendor slot A"
++if fatload mmc 1:1 0x06000000 boot-vendor.scr; then
++    source 0x06000000
++fi
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/proper.sha256 b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/proper.sha256
+new file mode 100644
+index 000000000..da69e00c5
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/proper.sha256
+@@ -0,0 +1 @@
++52a8e4c23603489c5ee91f1711675d785423d629dcd8a2def6bc20dece65c2bd  u-boot-r69max-auto.img
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
+new file mode 100644
+index 000000000..a3587d1c4
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
+@@ -0,0 +1,44 @@
++CONFIG_ARM=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_COUNTER_FREQUENCY=24000000
++CONFIG_ARCH_ROCKCHIP=y
++CONFIG_DEFAULT_DEVICE_TREE="rk3528-r69max"
++CONFIG_ROCKCHIP_RK3528=y
++CONFIG_SYS_LOAD_ADDR=0xc00800
++CONFIG_DEBUG_UART_BASE=0xFF9F0000
++CONFIG_DEBUG_UART_CLOCK=24000000
++CONFIG_DEBUG_UART=y
++# CONFIG_BOOTMETH_VBE is not set
++CONFIG_DEFAULT_FDT_FILE="rockchip/rk3528-r69max.dtb"
++# CONFIG_DISPLAY_CPUINFO is not set
++CONFIG_SPL_MAX_SIZE=0x40000
++# CONFIG_SPL_RAW_IMAGE_SUPPORT is not set
++CONFIG_CMD_MEMINFO=y
++CONFIG_CMD_MEMINFO_MAP=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_GPT=y
++CONFIG_CMD_MISC=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_SETEXPR=y
++CONFIG_CMD_RNG=y
++# CONFIG_SPL_DOS_PARTITION is not set
++# CONFIG_OF_UPSTREAM is not set
++CONFIG_OF_SPL_REMOVE_PROPS="clock-names interrupt-parent assigned-clocks assigned-clock-rates assigned-clock-parents"
++CONFIG_NO_NET=y
++# CONFIG_ADC is not set
++CONFIG_ROCKCHIP_GPIO=y
++CONFIG_SUPPORT_EMMC_RPMB=y
++CONFIG_MMC_DW=y
++CONFIG_MMC_DW_ROCKCHIP=y
++CONFIG_MMC_SDHCI=y
++CONFIG_MMC_SDHCI_SDMA=y
++CONFIG_MMC_SDHCI_ROCKCHIP=y
++CONFIG_BAUDRATE=1500000
++CONFIG_DEBUG_UART_SHIFT=2
++CONFIG_SYS_NS16550_MEM32=y
++CONFIG_ERRNO_STR=y
++CONFIG_IDENT_STRING=" R69MAX proper review"
++CONFIG_ENV_IS_NOWHERE=y
++# CONFIG_ENV_IS_IN_MMC is not set
++# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_BOOTCOMMAND="setenv devtype mmc; setenv devnum 1; if fatload mmc 1:1 0x04000000 haos-boot.scr; then source 0x04000000; fi"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
+new file mode 100644
+index 000000000..4a5da5aa6
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Minimal generic DT for RK3528 with eMMC and SD-card enabled
++ */
++
++/dts-v1/;
++#include "rk3528.dtsi"
++
++/ {
++	model = "R69MAX RK3528 proper review";
++	compatible = "rockchip,rk3528";
++
++	aliases {
++		mmc0 = &sdhci;
++		mmc1 = &sdmmc;
++		serial0 = &uart0;
++	};
++
++	chosen {
++		stdout-path = "serial0:1500000n8";
++	};
++};
++
++&sdhci {
++	bus-width = <8>;
++	cap-mmc-highspeed;
++	max-frequency = <52000000>;
++	no-sd;
++	no-sdio;
++	non-removable;
++	status = "okay";
++};
++
++&sdmmc {
++	bus-width = <4>;
++	cap-sd-highspeed;
++	max-frequency = <50000000>;
++	no-1-8-v;
++	disable-wp;
++	no-mmc;
++	no-sdio;
++	status = "okay";
++};
++
++&uart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart0m0_xfer>;
++	status = "okay";
++};
+-- 
+2.25.1
+

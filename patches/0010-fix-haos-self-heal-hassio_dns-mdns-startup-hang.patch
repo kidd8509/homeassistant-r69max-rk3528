@@ -1,0 +1,171 @@
+From 4c91d8ba6f4fac61a855a0d9e4a7cc31192a6f7a Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Thu, 26 Nov 2026 07:54:11 +0800
+Subject: [PATCH 10/10] fix(haos): self-heal hassio_dns mdns startup hang
+
+---
+ .../system-preset/90-fix-hassio-dns.preset    |  1 +
+ .../etc/systemd/system/fix-hassio-dns.service | 10 ++
+ .../etc/systemd/system/fix-hassio-dns.timer   | 11 +++
+ .../timers.target.wants/fix-hassio-dns.timer  |  1 +
+ .../usr/local/bin/fix-hassio-dns.sh           | 96 +++++++++++++++++++
+ 5 files changed, 119 insertions(+)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system-preset/90-fix-hassio-dns.preset
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.service
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.timer
+ create mode 120000 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/timers.target.wants/fix-hassio-dns.timer
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/local/bin/fix-hassio-dns.sh
+
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system-preset/90-fix-hassio-dns.preset b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system-preset/90-fix-hassio-dns.preset
+new file mode 100644
+index 000000000..ac14da077
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system-preset/90-fix-hassio-dns.preset
+@@ -0,0 +1 @@
++enable fix-hassio-dns.timer
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.service b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.service
+new file mode 100644
+index 000000000..23b49bf8c
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.service
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Fix hassio_dns CoreDNS mdns startup hang
++After=docker.service
++Wants=docker.service
++
++[Service]
++Type=oneshot
++TimeoutStartSec=300
++ExecStart=/usr/local/bin/fix-hassio-dns.sh
++SuccessExitStatus=0 1
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.timer b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.timer
+new file mode 100644
+index 000000000..2b8e4f317
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/fix-hassio-dns.timer
+@@ -0,0 +1,11 @@
++[Unit]
++Description=Periodically fix hassio_dns CoreDNS mdns startup hang
++
++[Timer]
++OnBootSec=15s
++OnUnitActiveSec=30s
++AccuracySec=5s
++Unit=fix-hassio-dns.service
++
++[Install]
++WantedBy=timers.target
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/timers.target.wants/fix-hassio-dns.timer b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/timers.target.wants/fix-hassio-dns.timer
+new file mode 120000
+index 000000000..33d63c29e
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/etc/systemd/system/timers.target.wants/fix-hassio-dns.timer
+@@ -0,0 +1 @@
++../fix-hassio-dns.timer
+\ No newline at end of file
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/local/bin/fix-hassio-dns.sh b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/local/bin/fix-hassio-dns.sh
+new file mode 100755
+index 000000000..49d94eb82
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/local/bin/fix-hassio-dns.sh
+@@ -0,0 +1,96 @@
++#!/bin/sh
++# Disable the CoreDNS "mdns" plugin when it blocks startup on R69MAX/RK3528.
++#
++# Background: the Home Assistant DNS add-on (hassio_dns) generates
++# /etc/corefile from a template that unconditionally contains the mdns plugin.
++# On this board the plugin blocks before CoreDNS binds 172.30.32.3:53, so every
++# container that uses the Supervisor DNS gets "connection refused". Removing
++# the plugin line and restarting CoreDNS lets it bind; upstream name servers
++# are left untouched (they come from DHCP / the current network's router).
++#
++# Idempotent and safe to run from a systemd timer.
++
++set -u
++
++PATH=/usr/bin:/bin:/usr/sbin:/sbin
++CONTAINER="hassio_dns"
++LOG_PREFIX="[fix-hassio-dns]"
++
++log() {
++    echo "$LOG_PREFIX $*"
++}
++
++container_exists() {
++    timeout 5 docker inspect "$CONTAINER" >/dev/null 2>&1
++}
++
++container_running() {
++    [ "$(timeout 5 docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)" = "true" ]
++}
++
++dns_listening() {
++    # CoreDNS binds [::]:53; it is visible in the container's /proc/net/udp6.
++    timeout 5 docker exec "$CONTAINER" grep -q ':0035' /proc/net/udp6 2>/dev/null
++}
++
++# Wait up to ~120 s for the DNS container to appear (first boot can be slow).
++i=0
++while [ "$i" -lt 60 ]; do
++    if container_exists; then
++        break
++    fi
++    i=$((i + 1))
++    sleep 2
++done
++
++if ! container_exists; then
++    log "container $CONTAINER not found; nothing to do"
++    exit 0
++fi
++
++i=0
++while [ "$i" -lt 30 ]; do
++    if container_running; then
++        break
++    fi
++    i=$((i + 1))
++    sleep 1
++done
++
++if ! container_running; then
++    log "container $CONTAINER is not running; nothing to do"
++    exit 0
++fi
++
++if dns_listening; then
++    log "CoreDNS is already listening on :53"
++    exit 0
++fi
++
++if ! timeout 5 docker exec "$CONTAINER" grep -Eq '^[[:space:]]*mdns[[:space:]]*$' /etc/corefile 2>/dev/null; then
++    log "CoreDNS is not listening and the mdns line is absent; leaving corefile as-is"
++    exit 0
++fi
++
++log "CoreDNS is stuck on the mdns plugin; disabling it in the running corefile"
++if ! timeout 10 docker exec "$CONTAINER" sed -i 's/^[[:space:]]*mdns[[:space:]]*$/    # mdns disabled: plugin hangs on this board/' /etc/corefile; then
++    log "failed to patch /etc/corefile"
++    exit 1
++fi
++
++# Restart CoreDNS. s6-svc is present in the DNS add-on; fall back to pkill.
++timeout 10 docker exec "$CONTAINER" s6-svc -r /run/service/coredns 2>/dev/null || \
++    timeout 10 docker exec "$CONTAINER" pkill coredns 2>/dev/null || true
++
++i=0
++while [ "$i" -lt 30 ]; do
++    if dns_listening; then
++        log "CoreDNS is now listening on :53"
++        exit 0
++    fi
++    i=$((i + 1))
++    sleep 1
++done
++
++log "CoreDNS still not listening after patch"
++exit 1
+-- 
+2.25.1
+

@@ -1,0 +1,818 @@
+From b971ceeaeb12739c80f9fb642d0aa5ae84971b55 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Sun, 15 Nov 2026 00:06:36 +0800
+Subject: [PATCH 02/10] working commit 20261115 1. enable spl,uboot from sd
+ card running haos. 2. usb 2.0 working for this version 3. emmc working for
+ this version left issues: usb3.0,wifi, openvfd, hdmi, audio drivers,and then
+ wayland ? chroium for haos webpage showing ?
+
+---
+ build-r69-rk3528.sh                           |  47 ++++
+ .../dts/rockchip/rk3528-r69max.dts            | 109 +++++++++
+ .../0001-hwrng-rockchip-support-rk3528.patch  |  22 ++
+ .../0002-phy-rockchip-simplify-usbgrf.patch   | 221 ++++++++++++++++++
+ .../0003-phy-rockchip-clkout-ctl-phy.patch    | 129 ++++++++++
+ .../0004-phy-rockchip-inno-usb2-rk3528.patch  | 142 +++++++++++
+ .../rockchip/rk3528_r69max/uboot-boot.ush     |   7 +-
+ .../configs/rk3528_r69max_defconfig           |   2 +-
+ burning_haos_sd.sh                            |  25 ++
+ 9 files changed, 700 insertions(+), 4 deletions(-)
+ create mode 100755 build-r69-rk3528.sh
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0001-hwrng-rockchip-support-rk3528.patch
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0002-phy-rockchip-simplify-usbgrf.patch
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0003-phy-rockchip-clkout-ctl-phy.patch
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0004-phy-rockchip-inno-usb2-rk3528.patch
+ create mode 100755 burning_haos_sd.sh
+
+diff --git a/build-r69-rk3528.sh b/build-r69-rk3528.sh
+new file mode 100755
+index 000000000..3313e5ecf
+--- /dev/null
++++ b/build-r69-rk3528.sh
+@@ -0,0 +1,47 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
++cache_dir="${CACHE_DIR:-$HOME/hassos-cache}"
++archive=docker-29.8.2-dind.qtrhUO.tar
++if [[ ! -r "$cache_dir/$archive" ]]; then
++    printf 'Missing cached Docker image archive: %s\n' "$cache_dir/$archive" >&2
++    exit 1
++fi
++
++if (( $# == 0 )); then
++    set -- bash -ec '
++        make O=output_rk3528_r69max rk3528_r69max-config
++        if [[ -f output_rk3528_r69max/host/bin/mkimage ]]; then
++            make O=output_rk3528_r69max host-uboot-tools-rebuild
++        fi
++        kernel_dir=output_rk3528_r69max/build/linux-6.18.60
++        patch_dir=buildroot-external/board/rockchip/rk3528_r69max/patches/linux
++        if [[ -f "$kernel_dir/.stamp_patched" ]]; then
++            for patch in "$patch_dir"/*.patch; do
++                if [[ "$patch" -nt "$kernel_dir/.stamp_patched" ]]; then
++                    make O=output_rk3528_r69max linux-dirclean
++                    break
++                fi
++            done
++        fi
++        if compgen -G "output_rk3528_r69max/build/linux-*/.stamp_built" >/dev/null; then
++            make O=output_rk3528_r69max linux-rebuild
++        fi
++        exec make O=output_rk3528_r69max rk3528_r69max
++    '
++fi
++
++exec ./scripts/enter.sh bash -ec '
++        archive=$1
++        shift
++        for attempt in $(seq 1 30); do
++            if docker info >/dev/null 2>&1; then
++                break
++            fi
++            sleep 1
++        done
++        docker load -i "$archive"
++        docker tag public.ecr.aws/docker/library/docker:29.8.2-dind docker:29.8.2-dind
++        exec "$@"
++    ' bash "/cache/$archive" "$@"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+index 2068afbcc..d2f60bd8b 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
++++ b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+@@ -1,7 +1,10 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /dts-v1/;
+ 
++#include <dt-bindings/clock/rockchip,rk3528-cru.h>
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/phy/phy.h>
++#include <dt-bindings/reset/rockchip,rk3528-cru.h>
+ #include <dt-bindings/pinctrl/rockchip.h>
+ #include "rk3528.dtsi"
+ 
+@@ -56,15 +59,121 @@
+ 		states = <1800000 0>, <3300000 1>;
+ 		vin-supply = <&vcc5v0_sys>;
+ 	};
++	vcc5v0_host: regulator-5v0-usb-host {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc5v0_host";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		regulator-always-on;
++		vin-supply = <&vcc5v0_sys>;
++	};
++};
++
++&combphy {
++	status = "okay";
++};
++
++&{/soc} {
++	usb@fe500000 {
++		compatible = "rockchip,rk3528-dwc3", "snps,dwc3";
++		reg = <0x0 0xfe500000 0x0 0x400000>;
++		clocks = <&cru CLK_REF_USB3OTG>, <&cru CLK_SUSPEND_USB3OTG>,
++			 <&cru ACLK_USB3OTG>;
++		clock-names = "ref_clk", "suspend_clk", "bus_clk";
++		interrupts = <GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>;
++		power-domains = <&power RK3528_PD_VPU>;
++		resets = <&cru SRST_A_USB3OTG>;
++		dr_mode = "otg";
++		extcon = <&usb2phy>;
++		phys = <&usb2phy_otg>, <&combphy PHY_TYPE_USB3>;
++		phy-names = "usb2-phy", "usb3-phy";
++		phy_type = "utmi_wide";
++		snps,dis_enblslpm_quirk;
++		snps,dis_rxdet_inp3_quirk;
++		snps,dis-del-phy-power-chg-quirk;
++		snps,dis-tx-ipgap-linecheck-quirk;
++		snps,dis-u1-entry-quirk;
++		snps,dis-u2-entry-quirk;
++		snps,dis-u2-freeclk-exists-quirk;
++		snps,dis_u2_susphy_quirk;
++		snps,parkmode-disable-hs-quirk;
++		snps,parkmode-disable-ss-quirk;
++	};
++
++
++	/* RK3528 USB2 Host topology from the upstream Rockchip DTS. */
++	usb@ff100000 {
++		compatible = "generic-ehci";
++		reg = <0x0 0xff100000 0x0 0x40000>;
++		clocks = <&cru HCLK_USBHOST>, <&cru HCLK_USBHOST_ARB>, <&usb2phy>;
++		interrupts = <GIC_SPI 143 IRQ_TYPE_LEVEL_HIGH>;
++		phys = <&usb2phy_host>;
++		phy-names = "usb";
++		power-domains = <&power RK3528_PD_VO>;
++	};
++
++	usb@ff140000 {
++		compatible = "generic-ohci";
++		reg = <0x0 0xff140000 0x0 0x40000>;
++		clocks = <&cru HCLK_USBHOST>, <&cru HCLK_USBHOST_ARB>, <&usb2phy>;
++		interrupts = <GIC_SPI 144 IRQ_TYPE_LEVEL_HIGH>;
++		phys = <&usb2phy_host>;
++		phy-names = "usb";
++		power-domains = <&power RK3528_PD_VO>;
++	};
++
++	usb2phy: usb2phy@ffdf0000 {
++		compatible = "rockchip,rk3528-usb2phy";
++		reg = <0x0 0xffdf0000 0x0 0x10000>;
++		clocks = <&cru CLK_REF_USBPHY>, <&cru PCLK_USBPHY>;
++		clock-names = "phyclk", "pclk";
++		#clock-cells = <0>;
++		clock-output-names = "clk_usbphy_480m";
++		power-domains = <&power RK3528_PD_VO>;
++		rockchip,usbgrf = <&vo_grf>;
++
++		usb2phy_otg: otg-port {
++			interrupts = <GIC_SPI 146 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 147 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 148 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "otg-bvalid", "otg-id", "linestate";
++			#phy-cells = <0>;
++		};
++
++		usb2phy_host: host-port {
++			interrupts = <GIC_SPI 150 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "linestate";
++			#phy-cells = <0>;
++			phy-supply = <&vcc5v0_host>;
++		};
++	};
++
++	rng@ffc50000 {
++		compatible = "rockchip,rk3528-rng";
++		reg = <0x0 0xffc50000 0x0 0x200>;
++		clocks = <&scmi_clk SCMI_HCLK_TRNG>;
++		resets = <&cru SRST_H_TRNG_NS>;
++	};
+ };
+ 
+ &gmac0 {
+ 	status = "okay";
+ };
+ 
++&sdhci {
++	bus-width = <8>;
++	non-removable;
++	no-sd;
++	no-sdio;
++	max-frequency = <52000000>;
++	status = "okay";
++};
++
+ &sdmmc {
+ 	bus-width = <4>;
+ 	cap-sd-highspeed;
++	no-mmc;
++	no-sdio;
+ 	disable-wp;
+ 	max-frequency = <50000000>;
+ 	no-1-8-v;
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0001-hwrng-rockchip-support-rk3528.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0001-hwrng-rockchip-support-rk3528.patch
+new file mode 100644
+index 000000000..69de768a5
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0001-hwrng-rockchip-support-rk3528.patch
+@@ -0,0 +1,22 @@
++RK3528 uses the RKRNG register interface implemented by the RK3576 driver.
++
++--- a/drivers/char/hw_random/rockchip-rng.c
+++++ b/drivers/char/hw_random/rockchip-rng.c
++@@ -466,6 +466,7 @@
++ 
++ static const struct of_device_id rk_rng_dt_match[] = {
++ 	{ .compatible = "rockchip,rk3568-rng", .data = (void *)&rk3568_soc_data },
+++	{ .compatible = "rockchip,rk3528-rng", .data = (void *)&rk3576_soc_data },
++ 	{ .compatible = "rockchip,rk3576-rng", .data = (void *)&rk3576_soc_data },
++ 	{ .compatible = "rockchip,rk3588-rng", .data = (void *)&rk3588_soc_data },
++ 	{ /* sentinel */ },
++--- a/Documentation/devicetree/bindings/rng/rockchip,rk3588-rng.yaml
+++++ b/Documentation/devicetree/bindings/rng/rockchip,rk3588-rng.yaml
++@@ -14,6 +14,7 @@
++ properties:
++   compatible:
++     enum:
+++      - rockchip,rk3528-rng
++       - rockchip,rk3576-rng
++       - rockchip,rk3588-rng
++ 
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0002-phy-rockchip-simplify-usbgrf.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0002-phy-rockchip-simplify-usbgrf.patch
+new file mode 100644
+index 000000000..1114015d9
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0002-phy-rockchip-simplify-usbgrf.patch
+@@ -0,0 +1,221 @@
++From be29cd958f5393004a24cd7b5b1da88dd90a651b Mon Sep 17 00:00:00 2001
++From: Jonas Karlman <jonas@kwiboo.se>
++Date: Tue, 5 May 2026 19:04:07 +0200
++Subject: [PATCH] phy: rockchip: inno-usb2: Simplify rockchip,usbgrf handling
++
++The logic to decide if usbgrf or grf should be used is more complex than
++it needs to be. For RK3568, RV1108 and soon RK3528 we can assign the
++rockchip,usbgrf regmap directly to grf instead of doing a usbgrf and grf
++dance.
++
++Simplify the code to only use the grf regmap and handle the logic of
++what regmap should be used in driver probe instead.
++
++The only expected change from this is that RK3528 can be supported
++because of an addition of a of_property_present() check.
++
++Signed-off-by: Jonas Karlman <jonas@kwiboo.se>
++Signed-off-by: Heiko Stuebner <heiko@sntech.de>
++Reviewed-by: Neil Armstrong <neil.armstrong@linaro.org>
++Link: https://patch.msgid.link/20260505170410.3265305-3-heiko@sntech.de
++Signed-off-by: Vinod Koul <vkoul@kernel.org>
++---
++ drivers/phy/rockchip/phy-rockchip-inno-usb2.c | 68 +++++--------------
++ 1 file changed, 18 insertions(+), 50 deletions(-)
++
++diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++index 8f4c08e599aa22..7cec451923936a 100644
++--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++@@ -228,7 +228,6 @@ struct rockchip_usb2phy_port {
++  * struct rockchip_usb2phy - usb2.0 phy driver data.
++  * @dev: pointer to device.
++  * @grf: General Register Files regmap.
++- * @usbgrf: USB General Register Files regmap.
++  * @clks: array of phy input clocks.
++  * @clk480m: clock struct of phy output clk.
++  * @clk480m_hw: clock struct of phy output clk management.
++@@ -246,7 +245,6 @@ struct rockchip_usb2phy_port {
++ struct rockchip_usb2phy {
++ 	struct device	*dev;
++ 	struct regmap	*grf;
++-	struct regmap	*usbgrf;
++ 	struct clk_bulk_data	*clks;
++ 	struct clk	*clk480m;
++ 	struct clk_hw	clk480m_hw;
++@@ -261,11 +259,6 @@ struct rockchip_usb2phy {
++ 	struct rockchip_usb2phy_port	ports[USB2PHY_NUM_PORTS];
++ };
++ 
++-static inline struct regmap *get_reg_base(struct rockchip_usb2phy *rphy)
++-{
++-	return rphy->usbgrf == NULL ? rphy->grf : rphy->usbgrf;
++-}
++-
++ static inline int property_enable(struct regmap *base,
++ 				  const struct usb2phy_reg *reg, bool en)
++ {
++@@ -323,12 +316,11 @@ static int rockchip_usb2phy_clk480m_prepare(struct clk_hw *hw)
++ {
++ 	struct rockchip_usb2phy *rphy =
++ 		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
++-	struct regmap *base = get_reg_base(rphy);
++ 	int ret;
++ 
++ 	/* turn on 480m clk output if it is off */
++-	if (!property_enabled(base, &rphy->phy_cfg->clkout_ctl)) {
++-		ret = property_enable(base, &rphy->phy_cfg->clkout_ctl, true);
+++	if (!property_enabled(rphy->grf, &rphy->phy_cfg->clkout_ctl)) {
+++		ret = property_enable(rphy->grf, &rphy->phy_cfg->clkout_ctl, true);
++ 		if (ret)
++ 			return ret;
++ 
++@@ -343,19 +335,17 @@ static void rockchip_usb2phy_clk480m_unprepare(struct clk_hw *hw)
++ {
++ 	struct rockchip_usb2phy *rphy =
++ 		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
++-	struct regmap *base = get_reg_base(rphy);
++ 
++ 	/* turn off 480m clk output */
++-	property_enable(base, &rphy->phy_cfg->clkout_ctl, false);
+++	property_enable(rphy->grf, &rphy->phy_cfg->clkout_ctl, false);
++ }
++ 
++ static int rockchip_usb2phy_clk480m_prepared(struct clk_hw *hw)
++ {
++ 	struct rockchip_usb2phy *rphy =
++ 		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
++-	struct regmap *base = get_reg_base(rphy);
++ 
++-	return property_enabled(base, &rphy->phy_cfg->clkout_ctl);
+++	return property_enabled(rphy->grf, &rphy->phy_cfg->clkout_ctl);
++ }
++ 
++ static unsigned long
++@@ -574,7 +564,6 @@ static int rockchip_usb2phy_power_on(struct phy *phy)
++ {
++ 	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
++ 	struct rockchip_usb2phy *rphy = dev_get_drvdata(phy->dev.parent);
++-	struct regmap *base = get_reg_base(rphy);
++ 	int ret;
++ 
++ 	dev_dbg(&rport->phy->dev, "port power on\n");
++@@ -586,7 +575,7 @@ static int rockchip_usb2phy_power_on(struct phy *phy)
++ 	if (ret)
++ 		return ret;
++ 
++-	ret = property_enable(base, &rport->port_cfg->phy_sus, false);
+++	ret = property_enable(rphy->grf, &rport->port_cfg->phy_sus, false);
++ 	if (ret) {
++ 		clk_disable_unprepare(rphy->clk480m);
++ 		return ret;
++@@ -615,7 +604,6 @@ static int rockchip_usb2phy_power_off(struct phy *phy)
++ {
++ 	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
++ 	struct rockchip_usb2phy *rphy = dev_get_drvdata(phy->dev.parent);
++-	struct regmap *base = get_reg_base(rphy);
++ 	int ret;
++ 
++ 	dev_dbg(&rport->phy->dev, "port power off\n");
++@@ -623,7 +611,7 @@ static int rockchip_usb2phy_power_off(struct phy *phy)
++ 	if (rport->suspended)
++ 		return 0;
++ 
++-	ret = property_enable(base, &rport->port_cfg->phy_sus, true);
+++	ret = property_enable(rphy->grf, &rport->port_cfg->phy_sus, true);
++ 	if (ret)
++ 		return ret;
++ 
++@@ -787,28 +775,22 @@ static const char *chg_to_string(enum power_supply_type chg_type)
++ static void rockchip_chg_enable_dcd(struct rockchip_usb2phy *rphy,
++ 				    bool en)
++ {
++-	struct regmap *base = get_reg_base(rphy);
++-
++-	property_enable(base, &rphy->phy_cfg->chg_det.rdm_pdwn_en, en);
++-	property_enable(base, &rphy->phy_cfg->chg_det.idp_src_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.rdm_pdwn_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.idp_src_en, en);
++ }
++ 
++ static void rockchip_chg_enable_primary_det(struct rockchip_usb2phy *rphy,
++ 					    bool en)
++ {
++-	struct regmap *base = get_reg_base(rphy);
++-
++-	property_enable(base, &rphy->phy_cfg->chg_det.vdp_src_en, en);
++-	property_enable(base, &rphy->phy_cfg->chg_det.idm_sink_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.vdp_src_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.idm_sink_en, en);
++ }
++ 
++ static void rockchip_chg_enable_secondary_det(struct rockchip_usb2phy *rphy,
++ 					      bool en)
++ {
++-	struct regmap *base = get_reg_base(rphy);
++-
++-	property_enable(base, &rphy->phy_cfg->chg_det.vdm_src_en, en);
++-	property_enable(base, &rphy->phy_cfg->chg_det.idp_sink_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.vdm_src_en, en);
+++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.idp_sink_en, en);
++ }
++ 
++ #define CHG_DCD_POLL_TIME	(100 * HZ / 1000)
++@@ -820,7 +802,6 @@ static void rockchip_chg_detect_work(struct work_struct *work)
++ 	struct rockchip_usb2phy_port *rport =
++ 		container_of(work, struct rockchip_usb2phy_port, chg_work.work);
++ 	struct rockchip_usb2phy *rphy = dev_get_drvdata(rport->phy->dev.parent);
++-	struct regmap *base = get_reg_base(rphy);
++ 	bool is_dcd, tmout, vout, vbus_attach;
++ 	unsigned long delay;
++ 
++@@ -834,7 +815,7 @@ static void rockchip_chg_detect_work(struct work_struct *work)
++ 			rockchip_usb2phy_power_off(rport->phy);
++ 		/* put the controller in non-driving mode */
++ 		if (!vbus_attach)
++-			property_enable(base, &rphy->phy_cfg->chg_det.opmode, false);
+++			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, false);
++ 		/* Start DCD processing stage 1 */
++ 		rockchip_chg_enable_dcd(rphy, true);
++ 		rphy->chg_state = USB_CHG_STATE_WAIT_FOR_DCD;
++@@ -898,7 +879,7 @@ static void rockchip_chg_detect_work(struct work_struct *work)
++ 	case USB_CHG_STATE_DETECTED:
++ 		/* put the controller in normal mode */
++ 		if (!vbus_attach)
++-			property_enable(base, &rphy->phy_cfg->chg_det.opmode, true);
+++			property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, true);
++ 		rockchip_usb2phy_otg_sm_work(&rport->otg_sm_work.work);
++ 		dev_dbg(&rport->phy->dev, "charger = %s\n",
++ 			 chg_to_string(rphy->chg_type));
++@@ -1353,27 +1334,14 @@ static int rockchip_usb2phy_probe(struct platform_device *pdev)
++ 	if (!rphy)
++ 		return -ENOMEM;
++ 
++-	if (!dev->parent || !dev->parent->of_node) {
+++	if (!dev->parent || !dev->parent->of_node ||
+++	    of_property_present(np, "rockchip,usbgrf")) {
++ 		rphy->grf = syscon_regmap_lookup_by_phandle(np, "rockchip,usbgrf");
++-		if (IS_ERR(rphy->grf)) {
++-			dev_err(dev, "failed to locate usbgrf\n");
++-			return PTR_ERR(rphy->grf);
++-		}
++ 	} else {
++ 		rphy->grf = syscon_node_to_regmap(dev->parent->of_node);
++-		if (IS_ERR(rphy->grf))
++-			return PTR_ERR(rphy->grf);
++-	}
++-
++-	if (of_device_is_compatible(np, "rockchip,rv1108-usb2phy")) {
++-		rphy->usbgrf =
++-			syscon_regmap_lookup_by_phandle(dev->of_node,
++-							"rockchip,usbgrf");
++-		if (IS_ERR(rphy->usbgrf))
++-			return PTR_ERR(rphy->usbgrf);
++-	} else {
++-		rphy->usbgrf = NULL;
++ 	}
+++	if (IS_ERR(rphy->grf))
+++		return PTR_ERR(rphy->grf);
++ 
++ 	if (of_property_read_u32_index(np, "reg", 0, &reg)) {
++ 		dev_err(dev, "the reg property is not assigned in %pOFn node\n", np);
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0003-phy-rockchip-clkout-ctl-phy.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0003-phy-rockchip-clkout-ctl-phy.patch
+new file mode 100644
+index 000000000..b6f3542be
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0003-phy-rockchip-clkout-ctl-phy.patch
+@@ -0,0 +1,129 @@
++From 2775541de0580ab1cd077dfef710e6316563d567 Mon Sep 17 00:00:00 2001
++From: Jonas Karlman <jonas@kwiboo.se>
++Date: Tue, 5 May 2026 19:04:09 +0200
++Subject: [PATCH] phy: rockchip: inno-usb2: Add clkout_ctl_phy support
++
++The 480m clk is controlled using regs in the PHY address space and not
++in the USB GRF address space on e.g. RK3528 and RK3506.
++
++Add a clkout_ctl_phy usb2phy_reg to handle enable/disable of the 480m
++clk on these SoCs.
++
++Signed-off-by: Jonas Karlman <jonas@kwiboo.se>
++Signed-off-by: Heiko Stuebner <heiko@sntech.de>
++Reviewed-by: Neil Armstrong <neil.armstrong@linaro.org>
++Link: https://patch.msgid.link/20260505170410.3265305-5-heiko@sntech.de
++Signed-off-by: Vinod Koul <vkoul@kernel.org>
++---
++ drivers/phy/rockchip/phy-rockchip-inno-usb2.c | 47 +++++++++++++++----
++ 1 file changed, 38 insertions(+), 9 deletions(-)
++
++diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++index 7cec451923936a..d8879fcd42919c 100644
++--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++@@ -179,6 +179,7 @@ struct rockchip_usb2phy_cfg {
++ 	unsigned int	num_ports;
++ 	int (*phy_tuning)(struct rockchip_usb2phy *rphy);
++ 	struct usb2phy_reg	clkout_ctl;
+++	struct usb2phy_reg	clkout_ctl_phy;
++ 	const struct rockchip_usb2phy_port_cfg	port_cfgs[USB2PHY_NUM_PORTS];
++ 	const struct rockchip_chg_det_reg	chg_det;
++ };
++@@ -228,6 +229,7 @@ struct rockchip_usb2phy_port {
++  * struct rockchip_usb2phy - usb2.0 phy driver data.
++  * @dev: pointer to device.
++  * @grf: General Register Files regmap.
+++ * @phy_base: USB PHY regmap.
++  * @clks: array of phy input clocks.
++  * @clk480m: clock struct of phy output clk.
++  * @clk480m_hw: clock struct of phy output clk management.
++@@ -245,6 +247,7 @@ struct rockchip_usb2phy_port {
++ struct rockchip_usb2phy {
++ 	struct device	*dev;
++ 	struct regmap	*grf;
+++	struct regmap	*phy_base;
++ 	struct clk_bulk_data	*clks;
++ 	struct clk	*clk480m;
++ 	struct clk_hw	clk480m_hw;
++@@ -312,15 +315,33 @@ static void rockchip_usb2phy_clk_bulk_disable(void *data)
++ 	clk_bulk_disable_unprepare(rphy->num_clks, rphy->clks);
++ }
++ 
++-static int rockchip_usb2phy_clk480m_prepare(struct clk_hw *hw)
+++static void
+++rockchip_usb2phy_clk480m_clkout_ctl(struct clk_hw *hw, struct regmap **base,
+++				    const struct usb2phy_reg **clkout_ctl)
++ {
++ 	struct rockchip_usb2phy *rphy =
++ 		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
+++
+++	if (rphy->phy_cfg->clkout_ctl_phy.enable) {
+++		*base = rphy->phy_base;
+++		*clkout_ctl = &rphy->phy_cfg->clkout_ctl_phy;
+++	} else {
+++		*base = rphy->grf;
+++		*clkout_ctl = &rphy->phy_cfg->clkout_ctl;
+++	}
+++}
+++
+++static int rockchip_usb2phy_clk480m_prepare(struct clk_hw *hw)
+++{
+++	const struct usb2phy_reg *clkout_ctl;
+++	struct regmap *base;
++ 	int ret;
++ 
+++	rockchip_usb2phy_clk480m_clkout_ctl(hw, &base, &clkout_ctl);
+++
++ 	/* turn on 480m clk output if it is off */
++-	if (!property_enabled(rphy->grf, &rphy->phy_cfg->clkout_ctl)) {
++-		ret = property_enable(rphy->grf, &rphy->phy_cfg->clkout_ctl, true);
+++	if (!property_enabled(base, clkout_ctl)) {
+++		ret = property_enable(base, clkout_ctl, true);
++ 		if (ret)
++ 			return ret;
++ 
++@@ -333,19 +354,23 @@ static int rockchip_usb2phy_clk480m_prepare(struct clk_hw *hw)
++ 
++ static void rockchip_usb2phy_clk480m_unprepare(struct clk_hw *hw)
++ {
++-	struct rockchip_usb2phy *rphy =
++-		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
+++	const struct usb2phy_reg *clkout_ctl;
+++	struct regmap *base;
+++
+++	rockchip_usb2phy_clk480m_clkout_ctl(hw, &base, &clkout_ctl);
++ 
++ 	/* turn off 480m clk output */
++-	property_enable(rphy->grf, &rphy->phy_cfg->clkout_ctl, false);
+++	property_enable(base, clkout_ctl, false);
++ }
++ 
++ static int rockchip_usb2phy_clk480m_prepared(struct clk_hw *hw)
++ {
++-	struct rockchip_usb2phy *rphy =
++-		container_of(hw, struct rockchip_usb2phy, clk480m_hw);
+++	const struct usb2phy_reg *clkout_ctl;
+++	struct regmap *base;
+++
+++	rockchip_usb2phy_clk480m_clkout_ctl(hw, &base, &clkout_ctl);
++ 
++-	return property_enabled(rphy->grf, &rphy->phy_cfg->clkout_ctl);
+++	return property_enabled(base, clkout_ctl);
++ }
++ 
++ static unsigned long
++@@ -1336,9 +1361,13 @@ static int rockchip_usb2phy_probe(struct platform_device *pdev)
++ 
++ 	if (!dev->parent || !dev->parent->of_node ||
++ 	    of_property_present(np, "rockchip,usbgrf")) {
+++		rphy->phy_base = device_node_to_regmap(np);
+++		if (IS_ERR(rphy->phy_base))
+++			return PTR_ERR(rphy->phy_base);
++ 		rphy->grf = syscon_regmap_lookup_by_phandle(np, "rockchip,usbgrf");
++ 	} else {
++ 		rphy->grf = syscon_node_to_regmap(dev->parent->of_node);
+++		rphy->phy_base = rphy->grf;
++ 	}
++ 	if (IS_ERR(rphy->grf))
++ 		return PTR_ERR(rphy->grf);
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0004-phy-rockchip-inno-usb2-rk3528.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0004-phy-rockchip-inno-usb2-rk3528.patch
+new file mode 100644
+index 000000000..b1237f0bf
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0004-phy-rockchip-inno-usb2-rk3528.patch
+@@ -0,0 +1,142 @@
++From 864b3617df827865a95a06f06f09a8d57a795b91 Mon Sep 17 00:00:00 2001
++From: Jianwei Zheng <jianwei.zheng@rock-chips.com>
++Date: Tue, 5 May 2026 19:04:10 +0200
++Subject: [PATCH] phy: rockchip: inno-usb2: Add support for RK3528
++
++The RK3528 has a single USB2PHY with a otg and host port.
++
++Add support for the RK3528 variant of USB2PHY.
++
++PHY tuning for RK3528:
++
++- Turn off differential receiver in suspend mode to save power
++  consumption.
++
++- Set HS eye-height to 400mV instead of default 450mV.
++
++- Choose the Tx fs/ls data as linestate from TX driver for otg port
++  which uses dwc3 controller to improve fs/ls devices compatibility with
++  long cables.
++
++Undocumented magic-values are based on the linux-stan-6.1-rkr5 tag of
++the vendor-kernel.
++
++Signed-off-by: Jianwei Zheng <jianwei.zheng@rock-chips.com>
++Signed-off-by: Jonas Karlman <jonas@kwiboo.se>
++Signed-off-by: Heiko Stuebner <heiko@sntech.de>
++Reviewed-by: Neil Armstrong <neil.armstrong@linaro.org>
++Link: https://patch.msgid.link/20260505170410.3265305-6-heiko@sntech.de
++Signed-off-by: Vinod Koul <vkoul@kernel.org>
++---
++ drivers/phy/rockchip/phy-rockchip-inno-usb2.c | 84 +++++++++++++++++++
++ 1 file changed, 84 insertions(+)
++
++diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++index d8879fcd42919c..133cfd6624e82e 100644
++--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++@@ -1511,6 +1511,38 @@ static int rk3128_usb2phy_tuning(struct rockchip_usb2phy *rphy)
++ 				BIT(2) << BIT_WRITEABLE_SHIFT | 0);
++ }
++ 
+++static int rk3528_usb2phy_tuning(struct rockchip_usb2phy *rphy)
+++{
+++	int ret;
+++
+++	/* Turn off otg port differential receiver in suspend mode */
+++	ret = regmap_write(rphy->phy_base, 0x30, BIT(18) | 0x0000);
+++	if (ret)
+++		return ret;
+++
+++	/* Turn off host port differential receiver in suspend mode */
+++	ret = regmap_write(rphy->phy_base, 0x430, BIT(18) | 0x0000);
+++	if (ret)
+++		return ret;
+++
+++	/* Set otg port HS eye height to 400mv (default is 450mv) */
+++	ret = regmap_write(rphy->phy_base, 0x30, GENMASK(22, 20) | 0x0000);
+++	if (ret)
+++		return ret;
+++
+++	/* Set host port HS eye height to 400mv (default is 450mv) */
+++	ret = regmap_write(rphy->phy_base, 0x430, GENMASK(22, 20) | 0x0000);
+++	if (ret)
+++		return ret;
+++
+++	/* Choose the Tx fs/ls data as linestate from TX driver for otg port */
+++	ret = regmap_write(rphy->phy_base, 0x94, GENMASK(22, 19) | 0x0018);
+++	if (ret)
+++		return ret;
+++
+++	return 0;
+++}
+++
++ static int rk3576_usb2phy_tuning(struct rockchip_usb2phy *rphy)
++ {
++ 	int ret;
++@@ -1924,6 +1956,57 @@ static const struct rockchip_usb2phy_cfg rk3399_phy_cfgs[] = {
++ 	{ /* sentinel */ }
++ };
++ 
+++static const struct rockchip_usb2phy_cfg rk3528_phy_cfgs[] = {
+++	{
+++		.reg = 0xffdf0000,
+++		.num_ports	= 2,
+++		.phy_tuning	= rk3528_usb2phy_tuning,
+++		.clkout_ctl_phy	= { 0x041c, 7, 2, 0, 0x27 },
+++		.port_cfgs	= {
+++			[USB2PHY_PORT_OTG] = {
+++				.phy_sus	= { 0x004c, 8, 0, 0, 0x1d1 },
+++				.bvalid_det_en	= { 0x0074, 3, 2, 0, 3 },
+++				.bvalid_det_st	= { 0x0078, 3, 2, 0, 3 },
+++				.bvalid_det_clr	= { 0x007c, 3, 2, 0, 3 },
+++				.idfall_det_en	= { 0x0074, 5, 5, 0, 1 },
+++				.idfall_det_st	= { 0x0078, 5, 5, 0, 1 },
+++				.idfall_det_clr	= { 0x007c, 5, 5, 0, 1 },
+++				.idrise_det_en	= { 0x0074, 4, 4, 0, 1 },
+++				.idrise_det_st	= { 0x0078, 4, 4, 0, 1 },
+++				.idrise_det_clr	= { 0x007c, 4, 4, 0, 1 },
+++				.ls_det_en	= { 0x0074, 0, 0, 0, 1 },
+++				.ls_det_st	= { 0x0078, 0, 0, 0, 1 },
+++				.ls_det_clr	= { 0x007c, 0, 0, 0, 1 },
+++				.utmi_avalid	= { 0x006c, 1, 1, 0, 1 },
+++				.utmi_bvalid	= { 0x006c, 0, 0, 0, 1 },
+++				.utmi_id	= { 0x006c, 6, 6, 0, 1 },
+++				.utmi_ls	= { 0x006c, 5, 4, 0, 1 },
+++			},
+++			[USB2PHY_PORT_HOST] = {
+++				.phy_sus	= { 0x005c, 8, 0, 0x1d2, 0x1d1 },
+++				.ls_det_en	= { 0x0090, 0, 0, 0, 1 },
+++				.ls_det_st	= { 0x0094, 0, 0, 0, 1 },
+++				.ls_det_clr	= { 0x0098, 0, 0, 0, 1 },
+++				.utmi_ls	= { 0x006c, 13, 12, 0, 1 },
+++				.utmi_hstdet	= { 0x006c, 15, 15, 0, 1 },
+++			}
+++		},
+++		.chg_det = {
+++			.opmode		= { 0x004c, 3, 0, 5, 1 },
+++			.cp_det		= { 0x006c, 19, 19, 0, 1 },
+++			.dcp_det	= { 0x006c, 18, 18, 0, 1 },
+++			.dp_det		= { 0x006c, 20, 20, 0, 1 },
+++			.idm_sink_en	= { 0x0058, 1, 1, 0, 1 },
+++			.idp_sink_en	= { 0x0058, 0, 0, 0, 1 },
+++			.idp_src_en	= { 0x0058, 2, 2, 0, 1 },
+++			.rdm_pdwn_en	= { 0x0058, 3, 3, 0, 1 },
+++			.vdm_src_en	= { 0x0058, 5, 5, 0, 1 },
+++			.vdp_src_en	= { 0x0058, 4, 4, 0, 1 },
+++		},
+++	},
+++	{ /* sentinel */ }
+++};
+++
++ static const struct rockchip_usb2phy_cfg rk3562_phy_cfgs[] = {
++ 	{
++ 		.reg = 0xff740000,
++@@ -2291,6 +2374,7 @@ static const struct of_device_id rockchip_usb2phy_dt_match[] = {
++ 	{ .compatible = "rockchip,rk3328-usb2phy", .data = &rk3328_phy_cfgs },
++ 	{ .compatible = "rockchip,rk3366-usb2phy", .data = &rk3366_phy_cfgs },
++ 	{ .compatible = "rockchip,rk3399-usb2phy", .data = &rk3399_phy_cfgs },
+++	{ .compatible = "rockchip,rk3528-usb2phy", .data = &rk3528_phy_cfgs },
++ 	{ .compatible = "rockchip,rk3562-usb2phy", .data = &rk3562_phy_cfgs },
++ 	{ .compatible = "rockchip,rk3568-usb2phy", .data = &rk3568_phy_cfgs },
++ 	{ .compatible = "rockchip,rk3576-usb2phy", .data = &rk3576_phy_cfgs },
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+index abbc43bf3..f258c3247 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+@@ -1,8 +1,9 @@
+ # Distro boot supplies the device from which it loaded this script.
+-# Read both partition identifiers from that device's GPT.
++# The HAOS image layout places hassos-boot at 1 and hassos-system0 at 3.
++# The vendor U-Boot supports part uuid but lacks part number.
+ if test "${devtype}" = "mmc"; then
+-    if part number mmc ${devnum} hassos-boot boot_part && part number mmc ${devnum} hassos-system0 root_part && part uuid mmc ${devnum}:${root_part} root_uuid; then
+-        if fatload mmc ${devnum}:${boot_part} ${kernel_addr_r} Image && fatload mmc ${devnum}:${boot_part} ${fdt_addr_r} rk3528-r69max.dtb; then
++    if part uuid mmc ${devnum}:3 root_uuid; then
++        if fatload mmc ${devnum}:1 ${kernel_addr_r} Image && fatload mmc ${devnum}:1 ${fdt_addr_r} rk3528-r69max.dtb; then
+             setenv bootargs "root=PARTUUID=${root_uuid} rootfstype=erofs ro rootwait rauc.slot=A console=ttyS0,1500000 earlycon=uart8250,mmio32,0xff9f0000 zram.enabled=1 zram.num_devices=3"
+             booti ${kernel_addr_r} - ${fdt_addr_r}
+         fi
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+index 010105faa..f83563f84 100644
+--- a/buildroot-external/configs/rk3528_r69max_defconfig
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -5,7 +5,7 @@ BR2_DL_DIR="/cache/dl"
+ BR2_CCACHE=y
+ BR2_CCACHE_DIR="/cache/cc"
+ BR2_ENABLE_LTO=y
+-BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_HAOS_PATH)/patches"
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_HAOS_PATH)/patches $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/patches"
+ BR2_SSP_REGULAR=y
+ BR2_TARGET_GENERIC_HOSTNAME="homeassistant"
+ BR2_TARGET_GENERIC_ISSUE="Welcome to Home Assistant"
+diff --git a/burning_haos_sd.sh b/burning_haos_sd.sh
+new file mode 100755
+index 000000000..af83c642e
+--- /dev/null
++++ b/burning_haos_sd.sh
+@@ -0,0 +1,25 @@
++#!/usr/bin/env bash
++set -euo pipefail
++  archive=haos_rk3528-r69max-19.0.dev0.img.xz
++  card=/dev/sdd
++  image="${archive%.xz}"
++
++  test -b "$card"
++  test "$(lsblk -dn -o TYPE "$card")" = disk
++  lsblk -o PATH,SIZE,TYPE,MODEL,MOUNTPOINT "$card"
++  if lsblk -nr -o MOUNTPOINT "$card" | grep -q '[^[:space:]]'; then
++    echo "目标还有已挂载的分区，请先卸载。" >&2
++    exit 1
++  fi
++
++  xz -t "$archive"
++  xz -dk -- "$archive"   # 同名 .img 已存在时停止，避免烧录旧文件
++  bytes=$(stat -c %s "$image")
++  test "$(sudo blockdev --getsize64 "$card")" -ge "$bytes"
++
++  read -r -p "输入目标整盘设备路径确认覆盖: " confirm
++  test "$confirm" = "$card"
++  sudo dd if="$image" of="$card" bs=4M status=progress conv=fsync
++  sudo blockdev --flushbufs "$card"
++  sudo cmp -n "$bytes" "$image" "$card"
++  echo "读回校验通过"
+-- 
+2.25.1
+

@@ -1,0 +1,1411 @@
+From 8c4f0da314c494ae804d3da3271835bad5227ff0 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Thu, 19 Nov 2026 07:43:38 +0800
+Subject: [PATCH 08/10] add sshd service in native linux
+
+---
+ build-emmc-image.sh                           |  60 +-----
+ .../rk3528_r69max/ab-ota-verification.md      | 183 ++++++++++++++++++
+ .../audio-verification-20261118.md            |  51 +++++
+ .../board/rockchip/rk3528_r69max/genimage.cfg |  14 +-
+ .../board/rockchip/rk3528_r69max/haos-hook.sh |  19 +-
+ .../rk3528_r69max/manifest.raucm.gtpl         |  16 ++
+ .../board/rockchip/rk3528_r69max/meta         |   2 +-
+ .../rockchip/rk3528_r69max/openssh-host.md    |  97 ++++++++++
+ .../rockchip/rk3528_r69max/post-build.sh      |  11 ++
+ .../rockchip/rk3528_r69max/post-fakeroot.sh   |   8 +
+ .../board/rockchip/rk3528_r69max/rauc-hook    |  16 ++
+ .../usr/lib/systemd/system/dropbear.service   |   1 +
+ .../r69-root-auth.service                     |   1 +
+ .../multi-user.target.wants/sshd.service      |   1 +
+ .../lib/systemd/system/r69-root-auth.service  |  14 ++
+ .../systemd/system/sshd.service.d/haos.conf   |  11 ++
+ .../udev/rules.d/61-r69max-boot-medium.rules  |   3 +
+ .../usr/libexec/r69-openssh-prepare           |  16 ++
+ .../usr/libexec/r69-root-auth-prepare         |  26 +++
+ .../usr/share/r69-openssh/sshd_config         |  17 ++
+ .../sd-ab-verification-20261118.md            |  78 ++++++++
+ .../rockchip/rk3528_r69max/system.conf.gtpl   |  28 +++
+ .../rockchip/rk3528_r69max/tests/test_ab.py   |  45 +++++
+ .../tests/test_ssh_factory_hash.py            |   9 +
+ .../rk3528_r69max/tests/test_ssh_import.py    |  23 +++
+ .../rk3528_r69max/tests/test_ssh_prepare.py   |  29 +++
+ .../rk3528_r69max/tests/test_ssh_root_auth.py |  28 +++
+ .../board/rockchip/rk3528_r69max/uboot-ab.ush |  73 +++++++
+ .../rk3528_r69max/uboot-proper/build.sh       |  54 ++++++
+ ...sdhci-r69max-reset-data-before-write.patch |  24 +++
+ .../uboot-proper/r69max-rk3528-auto_defconfig |   3 +
+ .../uboot-proper/rk3528-r69max.dts            |   2 +
+ .../configs/rk3528_r69max_defconfig           |  16 +-
+ .../rootfs-overlay/usr/sbin/haos-config       |  20 +-
+ buildroot-external/scripts/hdd-image.sh       |   6 +-
+ buildroot-external/scripts/rauc.sh            |   7 +-
+ 36 files changed, 939 insertions(+), 73 deletions(-)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/ab-ota-verification.md
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/audio-verification-20261118.md
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/manifest.raucm.gtpl
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/openssh-host.md
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/post-build.sh
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/post-fakeroot.sh
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/rauc-hook
+ create mode 120000 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/dropbear.service
+ create mode 120000 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/local-fs.target.wants/r69-root-auth.service
+ create mode 120000 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/multi-user.target.wants/sshd.service
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/r69-root-auth.service
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/sshd.service.d/haos.conf
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-openssh-prepare
+ create mode 100755 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-root-auth-prepare
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/share/r69-openssh/sshd_config
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/sd-ab-verification-20261118.md
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/system.conf.gtpl
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/tests/test_ab.py
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_factory_hash.py
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_import.py
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_prepare.py
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_root_auth.py
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-ab.ush
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/build.sh
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/patches/0001-sdhci-r69max-reset-data-before-write.patch
+
+diff --git a/build-emmc-image.sh b/build-emmc-image.sh
+index 5390ccf67..af30f595e 100755
+--- a/build-emmc-image.sh
++++ b/build-emmc-image.sh
+@@ -1,11 +1,9 @@
+ #!/usr/bin/env bash
+ set -euo pipefail
+ export LC_ALL=C
+-
+ cd "$(dirname "$0")"
+ repo=$PWD
+ board=$repo/buildroot-external/board/rockchip/rk3528_r69max
+-out=$repo/output_rk3528_r69max
+ cache=${CACHE_DIR:-$HOME/hassos-cache}
+ if [[ $# != 2 ]]; then
+     echo "Usage: $0 HAOS_IMG_XZ NEW_BUNDLE_DIRECTORY" >&2
+@@ -16,59 +14,21 @@ bundle=$(realpath -m "$2")
+ [[ -f $input && ! -e $bundle ]]
+ work=$(mktemp -d "$(dirname "$bundle")/.r69-emmc.XXXXXX")
+ trap 'rm -rf "$work"' EXIT
+-mkdir "$work/package"
+-tar -xf "$cache/dl/uboot/u-boot-2026.04.tar.bz2" -C "$work"
+-src=$work/u-boot-2026.04
+-sed 's/setenv devnum 1; if fatload mmc 1:1/setenv devnum 0; if fatload mmc 0:1/' \
+-    "$board/uboot-proper/r69max-rk3528-auto_defconfig" > "$src/configs/r69max-rk3528_defconfig"
+-cp "$board/uboot-proper/rk3528-r69max.dts" "$src/arch/arm/dts/"
+-docker run --rm --user "$(id -u):$(id -g)" --entrypoint /bin/bash \
+-    -v "$repo:/build:ro" -v "$src:/work" hassos:local -ec '
+-cd /work
+-export CROSS_COMPILE=/build/output_rk3528_r69max/host/bin/aarch64-buildroot-linux-gnu-
+-export PATH=/build/output_green/host/bin:$PATH
+-export BISON_PKGDATADIR=/build/output_green/host/share/bison
+-make r69max-rk3528_defconfig
+-grep -q "setenv devnum 0; if fatload mmc 0:1" .config
+-make -j4 HOSTCFLAGS="-I/build/output_green/host/include" HOSTLDFLAGS="-L/build/output_green/host/lib -Wl,-rpath,/build/output_green/host/lib" u-boot.bin
+-tools/mkimage -A arm64 -O u-boot -T standalone -C none -a 0x00800000 -e 0x00800000 -n "R69MAX eMMC U-Boot proper" -d u-boot.bin u-boot-r69max-auto.img
+-'
+-python3 - "$board/uboot-proper/handoff.ush" "$src" <<'PY'
+-from pathlib import Path
+-import sys
+-import zlib
+-
+-source, directory = map(Path, sys.argv[1:])
+-image = (directory / "u-boot-r69max-auto.img").read_bytes()
+-crc = zlib.crc32(image)
+-swapped = int.from_bytes(crc.to_bytes(4, "big"), "little")
+-script = source.read_text()
+-for old, new in (
+-    ("mmc 1:1", "mmc 0:1"),
+-    ("0xa4d10", f"{len(image):#x}"),
+-    ("0x35fbcbcb", f"{crc:#010x}"),
+-    ("0xcbcbfb35", f"{swapped:#010x}"),
+-):
+-    if old not in script:
+-        raise SystemExit(f"Expected handoff template value: {old}")
+-    script = script.replace(old, new)
+-(directory / "handoff-emmc.ush").write_text(script)
+-PY
+-cp "$board/uboot-boot.ush" "$src/slot-a.ush"
+-docker run --rm --user "$(id -u):$(id -g)" --entrypoint /bin/bash \
+-    -v "$src:/work" -v "$repo:/build:ro" hassos:local -ec '
+-cd /work
+-export LD_LIBRARY_PATH=/build/output_green/host/lib
+-tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX eMMC handoff" -d handoff-emmc.ush boot.scr
+-tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX HAOS slot A" -d slot-a.ush haos-boot.scr
+-cp haos-boot.scr boot-vendor.scr
+-'
++mkdir "$work/package" "$work/proper"
+ image=$work/package/haos-r69max-emmc.img
+ xz -dc "$input" > "$image"
+ [[ $(sgdisk -i 1 "$image" | awk '/^First sector:/{print $3}') = 32768 ]]
+ fat="$image@@16777216"
++if ! mtype -i "$fat" ::/r69-ab-layout.txt | grep -qx 'r69-ab-v1'; then
++    echo 'Rebuild the HAOS image with paired kernel/DTB A/B support first.' >&2
++    exit 1
++fi
++docker run --rm --user "$(id -u):$(id -g)" --entrypoint /bin/bash \
++    -v "$repo:/build:ro" -v "$cache:/cache:ro" -v "$work/proper:/proper" hassos:local -ec '
++    bash /build/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/build.sh /build/output_rk3528_r69max/host /cache emmc /proper
++'
+ for f in boot.scr boot-vendor.scr haos-boot.scr u-boot-r69max-auto.img; do
+-    mcopy -o -i "$fat" "$src/$f" "::/$f"
++    mcopy -o -i "$fat" "$work/proper/$f" "::/$f"
+ done
+ sgdisk --resize-table=32 --move-second-header "$image"
+ sgdisk --verify "$image"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/ab-ota-verification.md b/buildroot-external/board/rockchip/rk3528_r69max/ab-ota-verification.md
+new file mode 100644
+index 000000000..abb52cd49
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/ab-ota-verification.md
+@@ -0,0 +1,183 @@
++# R69MAX A/B 更新开发与验收
++
++日期：2026-11-18。源码：Ubuntu `/work1/projects/operating-system`。
++
++## 当前验收结论
++
++| 项目 | 2026-11-18 结果 |
++|---|---|
++| 新 proper 的 eMMC 首次 bootstate 写入与完整读回 | 已修复，完整引导脚本实机通过 |
++| 签名 OTA A → B | 已通过，自动从 p3 切至 p5 |
++| 非当前 A 内核头部损坏 → 自动回退 B | 已通过，随后恢复头部并读回校验 |
++| 签名 OTA B → A | 已通过，自动回到 p3 |
++| Supervisor 自动 mark-good / activate | A、B 均有日志证据，无需用户手动确认 |
++| 新版 fw 工具独立运行 | 原生 `/usr/sbin/fw_printenv`，无临时 PATH 服务覆盖 |
++| Wi-Fi / 以太网 / MAC / 数据标记 / HA 网页 | 保留，最终 HTTP 200 |
++| 源码脚本测试 / udev 语法 | 9 项通过；实机 udev 规则 1 项通过 |
++| SD 镜像和 eMMC U 盘安装包 | 已构建，见文末产物与校验 |
++| SD 与 eMMC 同时插入 | 晚间已通过 SD A/B 与目标路径检查，但 Supervisor 重复 OS 健康告警未通过 |
++| 全新 SD 烧录冷启动、掉电与 watchdog | 仍需独立实机验收 |
++
++当前设备运行新版 A：根为 `/dev/mmcblk1p3`，boot/overlay/data 分别为 p1/p7/p8；`BOOT_ORDER=A B`，两槽剩余次数均为 3。没有改写原机 SPL、BL31、旧 U-Boot 或 eMMC boot0/boot1。
++
++本次证明的是本板自签名 OTA 的安装、选槽与内核加载失败回退。官方其他机型的 OTA 不适用于本板；发布服务、客户升级入口和生产签名管理仍需另行建设。
++
++## 更新边界
++
++正常 OTA 包只包含 `kernel.img` 和 `rootfs.img`。不包含共享 FAT、proper、厂商 SPL/FIT、GPT、overlay 或 data。引导程序升级另走维护流程，避免一次普通更新破坏两个槽共用的启动链。
++
++```mermaid
++flowchart TD
++    V[保留厂商 SPL / BL31 / U-Boot] --> H[FAT boot.scr 校验并接力新版 proper]
++    H --> P[新版 proper 执行 haos-boot.scr]
++    E[p6: 32 KiB CRC bootstate] <--> P
++    P --> A[p2: Image + DTB / p3: rootfs A]
++    P --> B[p4: Image + DTB / p5: rootfs B]
++    R[RAUC 写入非当前槽] --> A
++    R --> B
++    R <--> E
++    A --> D[共享 overlay / data]
++    B --> D
++```
++
++启动顺序由 `BOOT_ORDER` 决定，`BOOT_A_LEFT` / `BOOT_B_LEFT` 表示剩余尝试次数。每次尝试前将计数写回 p6；无法写入时停止，不带着错误状态启动。内核或 DTB 加载失败时继续下一槽。所有尝试耗尽时停留在引导环境，保留证据，不自动无限补满计数。成功进入系统后由 RAUC 确认正常，恢复该槽尝试次数。
++
++## 源码改动
++
++| 文件（相对 operating-system） | 改动 |
++|---|---|
++| `buildroot-external/board/rockchip/rk3528_r69max/uboot-ab.ush` | 读写 bootstate，按槽配对加载 Image、DTB、rootfs，动态取得 root PARTUUID |
++| `.../uboot-proper/r69max-rk3528-auto_defconfig` | 开启 SquashFS / LZO，读取压缩 kernel 分区 |
++| `.../uboot-proper/build.sh` | 校验并解包缓存 U-Boot 2026.04，交叉编译，根据实际文件长度/CRC生成接力脚本 |
++| `.../meta`、`.../haos-hook.sh` | 将内核和 DTB 放进同一个 SquashFS；FAT 中的副本仅供旧引导救援 |
++| `.../system.conf.gtpl` | RAUC 只管理 kernel/rootfs A/B |
++| `.../manifest.raucm.gtpl`、`.../genimage.cfg` | 生成签名的双分区 OTA 包 |
++| `.../rauc-hook` | 拒绝尚未迁移 A/B 引导的系统；检查根分区与槽设备同介质、bootstate 可读 |
++| `.../rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules` | 同时保护 by-label 和 by-partlabel，避免 SD/eMMC 同名槽跨盘 |
++| `buildroot-external/configs/rk3528_r69max_defconfig` | 安装 fw_printenv/fw_setenv |
++| `buildroot-external/scripts/rauc.sh`、`scripts/hdd-image.sh` | 支持可选板级模板，其他板默认仍用原模板 |
++| `build-emmc-image.sh` | 使用统一 proper 构建脚本；拒绝把旧固定 A 槽镜像当作 A/B 镜像安装 |
++
++## RAM 与磁盘状态
++
++| RAM 地址 | 用途 |
++|---|---|
++| `0x007fffc0` | proper legacy 头；入口 `0x00800000` |
++| `0x02000000` | 解压后的 Image；当前限制不超过 32 MiB |
++| `0x04000000` | 启动脚本缓冲区 |
++| `0x06000000` | bootstate 导入/导出的 32 KiB 临时缓冲区 |
++| `0x08300000` | 所选槽的 DTB |
++
++磁盘布局不变：p1 FAT，p2/p3 A，p4/p5 B，p6 bootstate，p7 overlay，p8 data。p6 前 32 KiB 使用 U-Boot CRC 环境格式，与 `/etc/fw_env.config` 的 `0x8000` 一致。第一次有效 A/B 启动在空状态区创建默认状态；既有无效状态不代表根分区损坏。
++
++## 本轮验证记录
++
++- 已通过：实际 A/B 脚本在模拟存储命令下的 9 项流程测试，覆盖首选槽、计数耗尽、加载失败回退、写失败停止、读回不一致停止及空状态初始化。不是硬件验收。
++- 已通过：新版 proper 的 ARM64 编译，含 SquashFS/LZO；fw_printenv/fw_setenv 的目标平台编译。
++- 已通过：在设备临时文件中读取 32 KiB CRC 环境，将顺序 A B 改为 B A 并重新读取。真实 p6 本轮初读没有有效环境。
++- 已通过：测试前运行系统及 `/mnt/boot` 全在 eMMC，Wi-Fi 与以太网连接；测试用 Image/DTB 的 SHA-256 与现机 FAT 完全一致。
++- 已通过：完整镜像与 OTA 包构建，OTA 签名验证；包内确实只有 kernel/rootfs 两项。kernel.img 中同时存在 32,414,208 字节 Image 和 65,974 字节 DTB。
++- 已修复并通过：首次 bootstate 写入、32 KiB 完整读回，以及完整脚本从 A 槽加载内核/DTB 并启动。
++- 已通过：实际 RAUC A→B→A、非当前槽加载失败回退、Supervisor 自动成功确认。
++
++初始引导测试曾将 B 槽复制为 A 的内容；随后已用 RAUC 真正写入新版 B、A，并完成双向切槽。初期测试 proper 与脚本使用独立文件名；完整 A 槽验证后才替换自动入口，并保留原入口备份和 vendor 救援脚本。
++
++## 验收项
++
++1. 已完成：A 根为 p3，B 根为 p5，共享挂载同属 eMMC。
++2. 已完成：RAUC 状态可读；Supervisor 自动确认后计数恢复为 3。
++3. 已完成：真实签名包更新非当前槽；本轮版本号相同，以槽、根分区及原生工具变化验证新 rootfs。
++4. 已完成：内核无法加载时自动回退；内核 panic/用户态挂死及连续重启后的所有耗尽路径仍待单独验证。
++5. 已完成：切槽后 Wi-Fi、共享数据标记及 HA 网页正常；双介质和完整业务数据验收仍待补充。
++6. 已完成：新版 SD 镜像构造 eMMC 安装包并静态校验；该新包的整盘覆盖安装和冷启动尚未重复验证。
++
++首次从旧固定 A 槽版本迁移，需要重新制作镜像或按维护步骤迁移；普通 OTA 钩子会拒绝旧启动路径。此方案提供自行签名的板级更新机制，不意味着可以直接安装官方其他机型的 HAOS OTA。
++
++
++### 修复前发现的问题（已解决）
++
++新 proper 已能从 eMMC 的 p2 SquashFS 解压 Image 和 DTB，且手动启动现有 p3 成功。自动选槽脚本在 `mmc dev` 重新初始化 eMMC 后，首次 32 KiB 写入报错并正确停止；随后手动写入与完整读回比较成功。关闭 SDMA 改用 PIO 的对比版也复现首次写入失败，因此不能认定为 DMA 问题。当时因此暂停替换默认入口；问题现已通过下述节点限定的 DATA 通路复位补丁解决。
++
++镜像源码增加 bootstate 写后读回比较，以及 `panic=10`，使内核 panic 后重启并消耗下一次启动尝试。系统完全卡死或用户态故障的自动复位，仍需独立验证 watchdog/健康检查；启动计数本身不会检测所有挂死。
++
++
++### 测试中断与恢复
++
++串口 XMODEM 传输诊断版未成功，随后终端无响应。经物理断电重启恢复，后续已改用 HTTP 文件下载完成诊断和修复。此次传输目标仅为 RAM 的 `0x007fffc0`，未将诊断版设置为默认引导。当时原自动入口未替换；完成修复后才安装新入口。后续使用 Linux HTTP 下载独立诊断文件，避免重复串口传输。
++
++构建日志：Ubuntu `/tmp/r69-ab-image-build.log`；签名/包内容核验：`/tmp/r69-ab-artifact-check.log`。修复前产物曾标为实验版。问题解决后已重新生成最终产物，其状态见本文开头及构建产物一节。
++
++
++### 复位后继续验证：首次写入修复
++
++诊断版捕获首次 CMD25 写入的 SDHCI 状态 `0x608010`，包含 DATA_CRC 与 DATA_END_BIT。低频及 PIO 仍能复现，不能归因于 SDMA。每次重新初始化后先复位 DATA 通路，连续三次首次写入成功；只复位 CMD 通路仍失败。
++
++修复位于 `uboot-proper/patches/0001-sdhci-r69max-reset-data-before-write.patch`，在写命令准备 DMA/PIO 之前复位 DATA 通路并检查复位完成。由 proper 控制 DTS 中的 `r69max,reset-data-before-write` 属性显式启用，其他板保持原行为。统一 `build.sh` 从经过 SHA-256 校验的干净 U-Boot 源码应用补丁；不是修改安装后的临时二进制。
++
++恢复 SDMA 的正式配置构建通过，并在实机完整脚本中验证首次 32 KiB 写入、读回比较、A 槽 Image/DTB 加载和 p3 启动。RAUC 成功把 A 标为 good、计数恢复为 3。旧根系统暂缺 fw 工具，验证阶段给 RAUC 服务配置了临时工具路径；新版 rootfs 已内置这些工具。
++
++已安装修复版自动入口，原文件保留在设备 `/mnt/data/r69-ab/pre-ab-boot/`。RAUC 签名包向非当前 B 槽安装成功，返回 `INSTALL_RC=0`，状态变为 `BOOT_ORDER=B A`、A/B 计数均为 3；随后自动重启验证通过，见下文。
++
++证据：`ab-verification/20261118-mmc-error-reset-test.txt`、`20261118-mmc-reset-isolation.txt`、`20261118-slot-a-fixed.txt`。寄存器对比支持“初始化后数据通路状态异常”的判断，但没有据此宣称已取得芯片级根因或官方勘误。
++
++
++### OTA A → B 已通过
++
++设备在 A 槽（p3）运行时，由 RAUC 安装经过本机信任链验证的更新包到 kernel.1/rootfs.1，返回成功。无需串口打断，重启后旧链自动接力修复版 proper，读取 `BOOT_ORDER=B A` 并从 p4/p5 启动。B 槽原生提供 `/usr/sbin/fw_printenv`；Wi-Fi 与以太网均连接，MAC 保持 `e6:80:52:a3:6b:da`，HA 网页 HTTP 200，持久化标记 SHA-256 保持 `62bdcb6ed2967097dfec2d3d9318cb50c2cac3fbbf75bf9bafd68fe1e7bebd2c`。
++
++Supervisor 日志还确认自动执行了 `slot B - marked slot kernel.1 as good` 与 `slot B - activated slot kernel.1`。因此新版 rootfs 不依赖用户手动 mark-good；迁移旧根系统时用的临时工具路径不再需要。
++
++证据：`ab-verification/20261118-ota-boot-b.txt`、`20261118-verify-b.txt`。下一项是可恢复的非当前 A 槽故障注入，随后用 RAUC 重新更新 A，完成 A→B→A。
++
++
++### 故障回退与再次更新 A
++
++在 B（p5）运行时，保存非当前 A 槽 kernel 分区首 512 字节及校验和，暂时清零这 512 字节；没有改动 A 根分区、FAT 或 loader。设置 A 优先且仅一次尝试，重启串口显示依次尝试 A、B，最终自动进入 p5。状态为 A 剩余 0 次，Supervisor 自动将 B 标为 good 并激活，B 恢复 3 次。
++
++随后按备份校验恢复 A 首扇区并读回比较成功，再从 B 通过 RAUC 更新非当前 A 槽，返回 `INSTALL_RC=0`，顺序变为 `A B`，A/B 计数均为 3。最后一次自动重启至新版 A 已通过，见下文。
++
++证据：`ab-verification/20261118-fallback-a-to-b.txt`、`20261118-fallback-verify-and-restore.txt`。这验证的是内核文件系统加载失败回退，不等同于验证用户态卡死、运行中掉电或整块 eMMC 硬件失效。
++
++
++### 最终 A 槽验收
++
++`ab-verification/20261118-ota-back-a.txt` 确认旧链自动接力修复版 proper，并加载 A。`20261118-final-a.txt` 确认 p3 根、p1/p7/p8 共享挂载、原生环境工具、A/B 计数均为 3、Wi-Fi/以太网连接及数据标记不变。Supervisor 日志于 08:53:56 自动记录 A 槽 mark-good 和 activate；没有手动 mark-good。最终 HA 网页 HTTP 200。所有故障注入均已撤销，A、B 都已安装新版 rootfs。
++
++## 构建产物
++
++Ubuntu 目录 `/work1/projects/operating-system/output_rk3528_r69max/images/`：
++
++- `haos_rk3528-r69max-19.0.dev0.img.xz`：SD 整盘镜像，包含本次 proper 补丁与 A/B 脚本；烧录后仍执行原文档中的 `sgdisk -S 32 -e` 和分区校验。
++- `haos_rk3528-r69max-19.0.dev0.raucb`：本板签名 OTA，仅 kernel/rootfs，不更新共享引导区。
++- `emmc-ab-20261118/`：含 eMMC 整盘安装镜像、安装器和 SHA256SUMS；已通过包内校验和 GPT 检查。该新包没有在本轮再次覆盖安装现有 eMMC。
++
++eMMC 包含 32 项 GPT，适配现有厂商 SPL 的内存限制。sgdisk 的“低于 GPT 最小条目表大小”警告仍会出现，这是已知的非标准布局限制，不能将 `No problems found` 理解为完全符合 GPT 规范。
++
++完整镜像由更新后的统一 proper 构建脚本重新生成；SD 版本使用 mmc1，eMMC 包使用 mmc0，均包含节点限定的数据通路复位补丁。镜像构建成功不替代上述尚未执行的全新介质测试。
++
++## 后续手动安装本板 OTA
++
++在 HAOS 主机 shell 中操作，先把匹配本板、由本机信任证书签名的包放到 data 分区：
++
++```sh
++rauc info /mnt/data/update.raucb
++rauc install /mnt/data/update.raucb
++# 仅在上一步明确返回安装成功后重启
++reboot
++```
++
++重启后检查 `cat /proc/cmdline`、`rauc status` 和 `fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT`。Supervisor 会在正常启动后确认当前槽；不要在尚未确认系统健康时手工把失败槽标记为 good。开发版本号相同的两次测试，以启动槽和根分区变化作为切槽证据。
++
++## 剩余边界
++
++- 未验证内核 panic、用户态挂死及实际 watchdog 自动复位；本轮失败注入只覆盖内核文件系统无法加载。
++- 未验证掉电发生于写状态/系统分区/共享 FAT 迁移过程中的所有恢复路径。
++- 初轮未覆盖 SD；晚间补充了最新 SD 的实际 A/B 与双介质目标路径检查，尚未覆盖本轮重新烧录冷启动和新 eMMC 安装器的整盘覆盖安装。
++- 原有 OpenVFD 停止服务有约 90 秒等待，本轮测试使用仅存在于 `/run` 的 5 秒停止超时；最后重启后临时覆盖已消失，未据此声称此独立问题已修复。
++
++
++## 2026-11-18 晚间：最新 SD 实机补充验收
++
++最新 SD 在 eMMC 同时保留的情况下，已通过真实签名 OTA A→B→A；两次启动均确认读取 SD bootstate、对应根为 p5/p3，所有共享挂载和 RAUC 链接仍在 SD。eMMC 两个 kernel、两个 rootfs 和 bootstate 五分区的 SHA-256 全部未变。
++
++同时发现 Supervisor 仍以 UDisks GPT 分区名识别出两份 OS 并报 unhealthy；它与跨盘更新是两项不同问题。最新 SD 的正常切槽和双介质目标选择已验收，但不能将整机健康/SD 故障恢复也标为完成。详情见本地 [SD A/B 验证记录](sd-ab-verification-20261118.md)。
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/audio-verification-20261118.md b/buildroot-external/board/rockchip/rk3528_r69max/audio-verification-20261118.md
+new file mode 100644
+index 000000000..4da29fcc0
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/audio-verification-20261118.md
+@@ -0,0 +1,51 @@
++# R69MAX HDMI / AV 音频复核 — 2026-11-18
++
++## 结果
++
++- HDMI：用户确认已出声。初始测试流指向 HDMI，但该 sink 持续 SUSPENDED，硬件 PCM 为 closed；显式 `pactl suspend-sink ... 0` 后硬件进入 RUNNING，用户听到左右交替声音。静音为 no，音量为 100%。不应把所有 SUSPENDED 都视为故障：正常空闲挂起可以自动恢复，本轮异常是活动测试流仍无法唤醒输出。
++- AV：未通过实际出声验收。PulseAudio S16/48kHz 以及绕过 PulseAudio 的 ALSA S32/48kHz 都完成左右声道播放，用户仍未听到声音。
++- 用户当前接线：耳机用四段转三段转换头，不是已经确认针序兼容的电视盒 AV 转接线。针序不匹配是待排除的硬件因素，尚未确定本机插孔实际针序，不能直接断言一定是线的问题。
++
++## AV 软件证据与限制
++
++声卡 0 为 R69MAX AV，声卡 1 为 R69MAX HDMI。AV PCM 正常 RUNNING，48kHz 双声道，播放指针推进。SAI2 与 codec MCLK 均为 12.288MHz；功放控制 GPIO0_A0 为高，与采集的原厂 DTS 对应配置一致。模拟寄存器 a0/b0 为 0x3f，a4/b4 为 0x31，输出增益 0dB，符合当前驱动上电及解除静音路径。
++
++这些证据没有替代插孔上的模拟电压/音频波形测量，也没有证明转接头接地位置正确。尚不能据此宣布 AV 驱动完全正常或已找到 AV 无声的最终根因。没有修改未知 GPIO、寄存器或增加模拟增益来猜测修复。
++
++## HDMI 复测命令
++
++在 HAOS 主机 shell 执行：
++
++```sh
++docker exec hassio_audio pactl suspend-sink alsa_output.platform-hdmi-sound.stereo-fallback 0
++docker exec -e PULSE_SINK=alsa_output.platform-hdmi-sound.stereo-fallback hassio_audio speaker-test -D pulse -c 2 -r 48000 -t sine -f 440 -l 2
++```
++
++当前默认输出仍为 AV；上述命令明确选择 HDMI，因此不依赖默认输出设置。本轮没有修改默认设备偏好。
++
++## AV 复测命令
++
++先确认 AV 转接线针序与这台盒子相符，再将模拟左右声道送到音箱输入：
++
++```sh
++docker exec hassio_audio pactl suspend-sink alsa_output.platform-av-sound.stereo-fallback 0
++docker exec -e PULSE_SINK=alsa_output.platform-av-sound.stereo-fallback hassio_audio speaker-test -D pulse -c 2 -r 48000 -t sine -f 880 -l 2
++```
++
++直接 ALSA 测试必须先临时释放 PulseAudio 对设备的占用，并保证测试结束恢复：
++
++```sh
++docker exec hassio_audio sh -c '
++  pactl suspend-sink alsa_output.platform-av-sound.stereo-fallback 1 || exit 1
++  trap "pactl suspend-sink alsa_output.platform-av-sound.stereo-fallback 0" EXIT
++  speaker-test -D hw:AV,0 -F S32_LE -c 2 -r 48000 -t sine -f 660 -l 2
++'
++```
++
++不要把为直接 ALSA 测试而执行的 suspend-sink 1 留在运行环境中。这次直接测试已恢复 AV，最终 HDMI/AV 均为 IDLE，未处于手动挂起状态。
++
++## 下一步实物验收
++
++使用与本机针序匹配的四段 AV 线。若线型或针序没有资料，用万用表记录插头 Tip/Ring1/Ring2/Sleeve 到各 RCA 插头中心与外壳的导通关系，再核对盒子的地与音频输出；不能只按转换头外观或四段数量判断兼容。接线确认后重复 AV 测试；若仍无声，再以示波器或原系统在相同线材下的对照测试区分模拟硬件和软件路径。
++
++设备日志保留在 `/mnt/data/r69-ab/hdmi-audio-test.log`、`av-audio-test.log`、`av-audio-repeat.log`、`av-s32-direct.log`。本轮没有进行内核或 DTS 源码修改，不需要为 HDMI 恢复重新编译系统。
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg b/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
+index dd08069d0..017c06999 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
++++ b/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
+@@ -1,8 +1,20 @@
+ include("images-os.cfg")
+ 
+-# Slot A bring-up image. Enable update bundles after A/B selection is implemented.
++# Bootloader and shared FAT are deliberately excluded from normal OTA.
+ image "${IMAGE_NAME}.img" {
+ 	include("hdimage-${PARTITION_TABLE_TYPE}.cfg")
+ 	include("partition-spl-${BOOT_SPL_TYPE}.cfg")
+ 	include("partitions-os-${PARTITION_TABLE_TYPE}.cfg")
+ }
++
++image "${IMAGE_NAME}.raucb" {
++    rauc {
++        key = "/build/key.pem"
++        cert = "/build/cert.pem"
++        keyring = "${TARGET_DIR}/etc/rauc/keyring.pem"
++        manifest = "${RAUC_MANIFEST}"
++        file hook { image = "${BR2_EXTERNAL_HAOS_PATH}/board/rockchip/rk3528_r69max/rauc-hook" }
++        file kernel.img { image = "kernel.img" }
++        file rootfs.img { image = ${SYSTEM_IMAGE} }
++    }
++}
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+index 435f8250f..7cc1d9a4c 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
++++ b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+@@ -12,21 +12,20 @@ function haos_pre_image() {
+     fi
+     cp "${loader_dir}/idbloader.img" "${loader_dir}/u-boot.itb" "${BINARIES_DIR}/"
+ 
+-    # The staged proper and the handoff script share a fixed CRC and load address.
+-    local proper_dir="${BOARD_DIR}/uboot-proper"
+-    if ! (cd "${loader_dir}" && sha256sum --check "${proper_dir}/proper.sha256"); then
+-        echo "Expected verified R69MAX U-Boot proper in ${loader_dir}" >&2
++    echo r69-ab-v1 > "${boot_data}/r69-ab-layout.txt"
++    # Pair each slot's kernel and DTB. Shared FAT copies are rescue-only.
++    if (( $(stat -c %s "${BINARIES_DIR}/Image") > 33554432 )); then
++        echo "Kernel overlaps the boot script buffer; revise RAM layout before building" >&2
+         return 1
+     fi
+-
+-    cp "${loader_dir}/u-boot-r69max-auto.img" "${boot_data}/"
+-    cp "${BINARIES_DIR}/boot.scr" "${boot_data}/boot-vendor.scr"
+-    cp "${BINARIES_DIR}/boot.scr" "${boot_data}/haos-boot.scr"
++    mkdir -p "${BINARIES_DIR}/r69-kernel"
++    cp "${BINARIES_DIR}/Image" "${BINARIES_DIR}/rk3528-r69max.dtb" "${BINARIES_DIR}/r69-kernel/"
++    bash "${BOARD_DIR}/uboot-proper/build.sh" "${HOST_DIR}" /cache sd "${boot_data}"
+     cp "${BINARIES_DIR}/rk3528-r69max.dtb" "${BINARIES_DIR}/Image" "${boot_data}/"
+-    "${HOST_DIR}/bin/mkimage" -A arm64 -O linux -T script -C none \
+-        -n "R69MAX proper handoff" -d "${proper_dir}/handoff.ush" "${boot_data}/boot.scr"
++
+ }
+ 
+ function haos_post_image() {
+     convert_disk_image_xz
++    cp "${BOARD_DIR}/ab-ota-verification.md" "${BINARIES_DIR}/R69MAX_AB_VALIDATION.md"
+ }
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/manifest.raucm.gtpl b/buildroot-external/board/rockchip/rk3528_r69max/manifest.raucm.gtpl
+new file mode 100644
+index 000000000..2b116e3d1
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/manifest.raucm.gtpl
+@@ -0,0 +1,16 @@
++[update]
++compatible={{ env "ota_compatible" }}
++version={{ env "ota_version" }}
++
++[bundle]
++format=verity
++
++[hooks]
++filename=hook
++hooks=install-check;
++
++[image.kernel]
++filename=kernel.img
++
++[image.rootfs]
++filename=rootfs.img
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/meta b/buildroot-external/board/rockchip/rk3528_r69max/meta
+index 4591afcf5..af6d2e0b3 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/meta
++++ b/buildroot-external/board/rockchip/rk3528_r69max/meta
+@@ -2,7 +2,7 @@ BOARD_ID=rk3528-r69max
+ BOARD_NAME="R69MAX (RK3528)"
+ CHASSIS=embedded
+ BOOTLOADER=uboot
+-KERNEL_FILE=Image
++KERNEL_FILE=r69-kernel
+ PARTITION_TABLE_TYPE=hybrid
+ BOOT_SIZE=64M
+ BOOT_SPL=true
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/openssh-host.md b/buildroot-external/board/rockchip/rk3528_r69max/openssh-host.md
+new file mode 100644
+index 000000000..7002c10a7
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/openssh-host.md
+@@ -0,0 +1,97 @@
++# R69MAX 主机 OpenSSH
++
++## 当前状态
++
++已修改 Ubuntu `/work1/projects/operating-system` 中的源码。按用户要求，自动镜像构建已停止；最终密码版镜像尚未编译完成，也未部署到设备。以下是新镜像的设计配置，不能据此认为当前设备已经能用 SSH 登录。
++
++- 主机原生 OpenSSH `sshd`，由 systemd 启动，不在 Docker/App 内运行。
++- 端口 22，用户名 root，首次初始化默认密码 **1234**。
++- root UID 0，主机 shell，可操作 systemctl、Docker、RAUC 和存储设备，权限与串口登录主机 root 相同。
++- 公钥登录保留为可选功能，客户自行管理。没有打包开发者个人公钥；此前临时导入 Mac 公钥已移除。
++- 不再启用本板 Dropbear，清理增量构建残留的 Dropbear 程序/别名，并屏蔽其服务。
++
++## 手动编译
++
++在 Ubuntu 构建机执行：
++
++```sh
++cd /work1/projects/operating-system
++./build-r69-rk3528.sh bash -ec 'make O=output_rk3528_r69max rk3528_r69max'
++```
++
++该命令经已有 `scripts/enter.sh` 构建环境同步板级配置并生成系统与镜像，不额外要求重编内核。现有 images 目录中的旧产物不是本次修改已经完成的证明，以这次手动构建成功后生成的文件为准。
++
++构建后可用本板 `.raucb` 更新非当前槽，或按现有 SD/eMMC 流程生成安装介质。不要把其他机型的 HAOS 包用于本板。
++
++## 登录及密码管理
++
++新镜像启动、设备网络就绪后，从同网段电脑执行：
++
++```sh
++ssh root@192.168.3.168
++```
++
++输入默认密码 `1234`。实际 IP 以 DHCP 分配结果为准。
++
++客户需要修改密码时，使用主机命令：
++
++```sh
++passwd
++```
++
++密码修改保留在 overlay，重启及 A/B OTA 不会把已修改的 root 密码重置为 1234。整盘重装覆盖 overlay 后，才会重新初始化出厂默认值。建议交付时告知客户修改出厂密码。
++
++## 持久化实现
++
++HAOS 根文件系统是 EROFS。为支持原生 BusyBox `passwd` 的原子更新，将 `/etc/passwd`、`/etc/shadow` 设为指向 `/mnt/overlay/etc/haos-auth/` 中对应文件的符号链接；只调整这两个账号文件，没有将整个 `/etc` 改为可写层。
++
++`post-fakeroot.sh` 在 Buildroot 完成 mkusers 后，保存当前镜像完整账号模板，再设置链接。`r69-root-auth.service` 在 overlay 挂载后、主机登录和 sshd 前初始化账号文件。每次新系统启动时刷新镜像所属系统账号，并保留已有 root shadow 行，包括客户密码和密码日期。
++
++factory root 密码在 Buildroot 配置中以 SHA-512 crypt 哈希保存，按 Buildroot 要求双写 `$`，不存明文密码字段。构建配置展开和密码哈希匹配已有独立回归检查。
++
++持久目录：
++
++| 路径 | 内容 |
++|---|---|
++| `/mnt/overlay/etc/haos-auth/passwd` | 本版本系统账号定义，0644 |
++| `/mnt/overlay/etc/haos-auth/shadow` | root 持久密码与其他系统账号状态，0600 |
++| `/mnt/overlay/etc/ssh/ssh_host_ed25519_key` | 每台设备首次运行生成的 SSH 主机私钥，0600 |
++| `/mnt/overlay/etc/ssh/sshd_config.d/` | 可选客户配置 |
++| `/root/.ssh/authorized_keys` | 可选客户公钥，既有 HAOS 持久挂载 |
++
++主机私钥不会预置到镜像，也不会每次重启重新生成，因此正常 OTA 不应改变 SSH 主机指纹。
++
++## 公钥导入行为
++
++USB 的 CONFIG 卷或 boot 的 CONFIG 目录中可以提供 `authorized_keys`。OpenSSH 板型导入后启动 sshd；只导入网络配置而没有该文件时保留已有公钥。空的 `authorized_keys` 仅撤销公钥，不关闭密码登录。没有改变其他仍使用 Dropbear 的板型的原有行为。
++
++客户可在持久配置中自行调整认证方式；OpenSSH 使用 `/usr/share/r69-openssh/sshd_config`，并首先加载持久目录中的配置片段。端口等允许多值的 OpenSSH 指令需要按其实际语义配置，不能假定所有片段都会覆盖默认值。
++
++## 修改文件
++
++以 `buildroot-external/board/rockchip/rk3528_r69max/` 为板级根目录：
++
++- `rootfs-overlay/usr/share/r69-openssh/sshd_config`：22/root/密码登录和主机密钥路径。
++- `rootfs-overlay/usr/lib/systemd/system/sshd.service.d/haos.conf`：原生服务启动、等待持久账号初始化；在 Docker/Supervisor 停止后才停止 SSH。
++- `rootfs-overlay/usr/libexec/r69-openssh-prepare`：生成并保留每机主机密钥，校验 sshd 配置。
++- `rootfs-overlay/usr/libexec/r69-root-auth-prepare`、`r69-root-auth.service`：初始化和跨升级保留 root 密码。
++- `post-build.sh`：清理增量构建中的旧 Dropbear。
++- `post-fakeroot.sh`：在 mkusers 完成后处理账号模板及持久链接。
++- 板级 defconfig：选择 OpenSSH server/key utilities，默认 root 密码哈希及上述构建脚本。
++- 共用 `rootfs-overlay/usr/sbin/haos-config`：按实际主机 SSH 服务导入配置；旧 Dropbear 板型保持原行为。
++
++## 已做检查与待验收
++
++已通过：SSH 配置导入的 5 种情形、主机密钥生成与重启不变性、目录/文件权限、增量 Dropbear 清理、root 密码初始化/升级保留/损坏保护、Make 哈希转义与默认密码匹配，以及 shell 语法和 git diff 检查。
++
++先前 OpenSSH 程序本身交叉编译通过；按最终 root/1234 要求修改后的完整镜像，已依用户要求停止构建。
++
++仍需在用户编译完成后实测：
++
++1. `systemctl status sshd`、`ss -ltnp` 确认 22 端口由原生 sshd 监听。
++2. 用 root/1234 登录；错误密码及空密码应被拒绝。
++3. `id` 为 UID 0，PID 1 为 systemd，根分区为 HAOS 实际槽，确认处于主机环境。
++4. 原生 `passwd` 能修改密码；重启及 A/B OTA 后新密码和主机指纹保留。
++5. 公钥无预置，客户自配公钥后可登录；SFTP/SCP、服务启停和日志正常。
++
++OpenSSH 提供运行中主机权限；内核或网络尚未启动时不能通过 SSH 操作 SPL/U-Boot。
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/post-build.sh b/buildroot-external/board/rockchip/rk3528_r69max/post-build.sh
+new file mode 100755
+index 000000000..f28c556c5
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/post-build.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++set -eu
++target=$1
++# Buildroot does not uninstall packages when a reused .config disables them.
++# Only remove aliases that still point to the old Dropbear multi-call binary.
++for name in dbclient ssh scp dropbearkey dropbearconvert; do
++    if [ "$(readlink "$target/usr/bin/$name" 2>/dev/null || true)" = ../sbin/dropbear ]; then
++        rm -f "$target/usr/bin/$name"
++    fi
++done
++rm -f "$target/usr/sbin/dropbear" "$target/usr/lib/systemd/system/multi-user.target.wants/dropbear.service"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/post-fakeroot.sh b/buildroot-external/board/rockchip/rk3528_r69max/post-fakeroot.sh
+new file mode 100755
+index 000000000..e1a1dc28e
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/post-fakeroot.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++set -eu
++root=$1
++# mkusers has finished: retain the complete current-image account definitions.
++install -D -m 644 "$root/etc/passwd" "$root/usr/share/r69-openssh/passwd.initial"
++install -D -m 600 "$root/etc/shadow" "$root/usr/share/r69-openssh/shadow.initial"
++ln -snf /mnt/overlay/etc/haos-auth/passwd "$root/etc/passwd"
++ln -snf /mnt/overlay/etc/haos-auth/shadow "$root/etc/shadow"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rauc-hook b/buildroot-external/board/rockchip/rk3528_r69max/rauc-hook
+new file mode 100755
+index 000000000..a995ca508
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rauc-hook
+@@ -0,0 +1,16 @@
++#!/bin/sh
++set -eu
++[ "${1:-}" = install-check ] || exit 1
++[ "$RAUC_MF_COMPATIBLE" = "$RAUC_SYSTEM_COMPATIBLE" ] || exit 10
++# Fixed-A legacy images require the explicit initial migration, never an OTA.
++grep -qw 'r69.ab=1' /proc/cmdline || { echo 'R69MAX A/B bootloader migration required' >&2; exit 10; }
++boot=$(readlink -f /dev/disk/by-label/hassos-boot)
++disk=${boot%p1}
++[ "$disk" != "$boot" ] || exit 10
++root=$(findmnt -n -o SOURCE /)
++case "$root" in "${disk}p3"|"${disk}p5") ;; *) echo 'Root and boot are on different media' >&2; exit 10;; esac
++for pair in hassos-bootstate:6 hassos-kernel0:2 hassos-system0:3 hassos-kernel1:4 hassos-system1:5; do
++    label=${pair%:*}; number=${pair#*:}
++    [ "$(readlink -f "/dev/disk/by-partlabel/$label")" = "${disk}p${number}" ] || { echo "Wrong medium: $label" >&2; exit 10; }
++done
++fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT >/dev/null || { echo 'Unreadable bootstate' >&2; exit 10; }
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/dropbear.service b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/dropbear.service
+new file mode 120000
+index 000000000..dc1dc0cde
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/dropbear.service
+@@ -0,0 +1 @@
++/dev/null
+\ No newline at end of file
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/local-fs.target.wants/r69-root-auth.service b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/local-fs.target.wants/r69-root-auth.service
+new file mode 120000
+index 000000000..6e3f56de0
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/local-fs.target.wants/r69-root-auth.service
+@@ -0,0 +1 @@
++../r69-root-auth.service
+\ No newline at end of file
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/multi-user.target.wants/sshd.service b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/multi-user.target.wants/sshd.service
+new file mode 120000
+index 000000000..d41264ec2
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/multi-user.target.wants/sshd.service
+@@ -0,0 +1 @@
++../sshd.service
+\ No newline at end of file
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/r69-root-auth.service b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/r69-root-auth.service
+new file mode 100644
+index 000000000..21cd20df3
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/r69-root-auth.service
+@@ -0,0 +1,14 @@
++[Unit]
++Description=R69MAX persistent root login credentials
++DefaultDependencies=no
++Requires=mnt-overlay.mount
++After=mnt-overlay.mount
++Before=haos-bind.target systemd-user-sessions.service sshd.service
++
++[Service]
++Type=oneshot
++ExecStart=/usr/libexec/r69-root-auth-prepare
++RemainAfterExit=yes
++
++[Install]
++WantedBy=local-fs.target
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/sshd.service.d/haos.conf b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/sshd.service.d/haos.conf
+new file mode 100644
+index 000000000..d9a6567c4
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/sshd.service.d/haos.conf
+@@ -0,0 +1,11 @@
++[Unit]
++RequiresMountsFor=/mnt/overlay /root/.ssh
++Requires=r69-root-auth.service
++After=r69-root-auth.service
++Before=haos-supervisor.service docker.service
++
++[Service]
++ExecStartPre=
++ExecStartPre=/usr/libexec/r69-openssh-prepare
++ExecStart=
++ExecStart=/usr/sbin/sshd -D -e -f /usr/share/r69-openssh/sshd_config
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
+index 9672a62ea..29d00b37d 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
+@@ -1,7 +1,9 @@
+ # Remove HAOS filesystem label links belonging to the other boot medium.
+ SUBSYSTEM!="block", GOTO="r69max_boot_medium_end"
+ ENV{DEVTYPE}!="partition", GOTO="r69max_boot_medium_end"
++ENV{ID_PART_ENTRY_NAME}=="hassos-*", GOTO="r69max_check_medium"
+ ENV{ID_FS_LABEL}!="hassos-boot|hassos-overlay|hassos-data", GOTO="r69max_boot_medium_end"
++LABEL="r69max_check_medium"
+ IMPORT{cmdline}="r69.boot_medium"
+ ENV{r69.boot_medium}=="sd", ATTRS{type}=="MMC", GOTO="r69max_ignore_label"
+ ENV{r69.boot_medium}=="emmc", ATTRS{type}=="SD", GOTO="r69max_ignore_label"
+@@ -9,5 +11,6 @@ GOTO="r69max_boot_medium_end"
+ 
+ LABEL="r69max_ignore_label"
+ SYMLINK-="disk/by-label/$env{ID_FS_LABEL_ENC}"
++SYMLINK-="disk/by-partlabel/$env{ID_PART_ENTRY_NAME}"
+ 
+ LABEL="r69max_boot_medium_end"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-openssh-prepare b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-openssh-prepare
+new file mode 100755
+index 000000000..4fea5bad0
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-openssh-prepare
+@@ -0,0 +1,16 @@
++#!/bin/sh
++set -eu
++umask 077
++keys=/mnt/overlay/etc/ssh
++mkdir -p "$keys/sshd_config.d" /run/sshd
++chmod 700 "$keys" /root/.ssh
++[ ! -e /root/.ssh/authorized_keys ] || chmod 600 /root/.ssh/authorized_keys
++if [ ! -e "$keys/ssh_host_ed25519_key" ]; then
++    work=$(mktemp -d "$keys/.keygen.XXXXXX")
++    trap 'rm -rf "$work"' EXIT
++    trap 'exit 1' HUP INT TERM
++    /usr/bin/ssh-keygen -q -t ed25519 -N '' -f "$work/key"
++    mv "$work/key.pub" "$keys/ssh_host_ed25519_key.pub"
++    mv "$work/key" "$keys/ssh_host_ed25519_key"
++fi
++/usr/sbin/sshd -t -f /usr/share/r69-openssh/sshd_config
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-root-auth-prepare b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-root-auth-prepare
+new file mode 100755
+index 000000000..ac78952de
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/libexec/r69-root-auth-prepare
+@@ -0,0 +1,26 @@
++#!/bin/sh
++set -eu
++umask 077
++factory=/usr/share/r69-openssh
++auth=/mnt/overlay/etc/haos-auth
++mkdir -p "$auth"
++chmod 755 "$auth"
++work=$(mktemp -d "$auth/.prepare.XXXXXX")
++trap 'rm -rf "$work"' EXIT
++trap 'exit 1' HUP INT TERM
++if [ -e "$auth/shadow" ]; then
++    [ "$(awk -F: '$1=="root" {n++} END {print n+0}' "$auth/shadow")" = 1 ] || {
++        echo 'Invalid persistent root shadow entry; refusing to reset its password' >&2
++        exit 1
++    }
++    # Refresh image-owned system accounts, preserving the customer's root row.
++    awk -F: 'FNR==NR {if ($1=="root") saved=$0; next} $1=="root" {print saved; next} {print}' \
++        "$auth/shadow" "$factory/shadow.initial" > "$work/shadow"
++else
++    cp "$factory/shadow.initial" "$work/shadow"
++fi
++cp "$factory/passwd.initial" "$work/passwd"
++chmod 600 "$work/shadow"
++chmod 644 "$work/passwd"
++mv "$work/shadow" "$auth/shadow"
++mv "$work/passwd" "$auth/passwd"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/share/r69-openssh/sshd_config b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/share/r69-openssh/sshd_config
+new file mode 100644
+index 000000000..298d86101
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/share/r69-openssh/sshd_config
+@@ -0,0 +1,17 @@
++# R69MAX host OpenSSH. Optional local settings are kept on the overlay.
++Include /mnt/overlay/etc/ssh/sshd_config.d/*.conf
++Port 22
++HostKey /mnt/overlay/etc/ssh/ssh_host_ed25519_key
++PermitRootLogin yes
++AllowUsers root
++PubkeyAuthentication yes
++PasswordAuthentication yes
++KbdInteractiveAuthentication no
++PermitEmptyPasswords no
++AuthorizedKeysFile /root/.ssh/authorized_keys
++StrictModes yes
++UsePAM yes
++PrintMotd no
++PrintLastLog no
++PidFile /run/sshd.pid
++Subsystem sftp internal-sftp
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/sd-ab-verification-20261118.md b/buildroot-external/board/rockchip/rk3528_r69max/sd-ab-verification-20261118.md
+new file mode 100644
+index 000000000..ae7bf4e56
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/sd-ab-verification-20261118.md
+@@ -0,0 +1,78 @@
++# SD 最新镜像 A/B 检查 — 2026-11-18
++
++## 测试前状态
++
++设备同时保留 SD 与 eMMC，两者均有 HAOS 分区表。当前启动参数为 `rauc.slot=A r69.ab=1 r69.boot_medium=sd`。实际挂载为 mmcblk0p3 `/`、p1 boot、p7 overlay、p8 data；mmcblk1 的 eMMC 分区均未挂载。
++
++RAUC 所有 by-partlabel 链接，包括 kernel0/1、system0/1、bootstate，都解析至 mmcblk0。SD 的 B 槽 p4/p5 最初前四字节均为 0；因此 boot status good 不能单独证明 B 槽可启动。
++
++在任何更新之前，对 eMMC p2、p3、p4、p5、p6 做了完整 SHA-256 快照。测试只更新 SD，并将与最终快照比较确认 eMMC 未被误写。
++
++## 最终结果：SD 正常 A/B 更新与切槽通过
++
++| 验收项 | 结果 |
++|---|---|
++| SD A → B 实际 OTA | 成功，根分区切为 mmcblk0p5 |
++| SD B → A 实际 OTA | 成功，最终根分区为 mmcblk0p3 |
++| 两次启动读取/写入 SD bootstate | 成功，32 KiB 写后读回一致 |
++| Supervisor 自动 mark-good / activate | A、B 均有日志；最终 BOOT_ORDER=A B，两槽计数均为 3 |
++| SD boot / overlay / data | 始终在 mmcblk0p1 / p7 / p8 |
++| 所有 RAUC 分区链接 | 始终解析到 SD 的 p1–p6 |
++| SD 数据标记 | 两次切槽后哈希校验通过 |
++| eMMC kernel0/system0/kernel1/system1/bootstate | 完整分区 SHA-256 前后全部一致 |
++| FAT 上 proper、两份引导脚本及 vendor 救援脚本 | proper-build.sha256 四项全部通过 |
++| SD GPT | sgdisk -v 报 No problems found，保留已知的 32 项表非标准大小警告 |
++
++使用本板 OTA 包 SHA-256 `17a937775d11ca44aac0f2a30fe4d912dfb6c495bf8e9bd26af7353d784add85`，两次安装均返回 `INSTALL_RC=0`。最终综合脚本输出 `SD_FINAL_VERIFY_OK`、`VERIFY_RC=0`。
++
++### 实际分区布局
++
++| SD 分区 | 大小 | 用途 |
++|---|---:|---|
++| mmcblk0p1 | 64 MiB | 共享 FAT、proper 与接力脚本 |
++| mmcblk0p2 | 24 MiB | A 内核与 DTB，SquashFS |
++| mmcblk0p3 | 256 MiB | A 系统，当前运行 |
++| mmcblk0p4 | 24 MiB | B 内核与 DTB，SquashFS |
++| mmcblk0p5 | 256 MiB | B 系统，已实际启动过 |
++| mmcblk0p6 | 8 MiB | bootstate，前 32 KiB 为 CRC 环境 |
++| mmcblk0p7 | 96 MiB | 共享 overlay |
++| mmcblk0p8 | 14.1 GiB | 共享 data |
++
++GPT 备份已在卡的末尾；data 最后扇区不在 2048 扇区边界的提示也被记录。本轮没有为消除提示而改动分区或文件系统。分区表报告的前部约 16 MiB 空隙包含原始 loader 保留区，不应拿来新建分区。
++
++### Linux 设备编号变化
++
++eMMC 在首次测试时为 mmcblk1，B 槽启动后变为 mmcblk2，最终 A 又为 mmcblk1。根据 sysfs 的 `device/type=MMC` 动态定位唯一 eMMC，再按分区号比较快照；没有依赖旧 Linux 编号，也没有要求用户输入 CID。产品代码使用 by-partlabel，避免该编号变化造成更新错盘。
++
++## 独立发现的问题
++
++Supervisor 通过 UDisks 的 GPT 分区名发现了两份 HAOS，报告 `duplicate_os_installation` 并将系统标为 unhealthy。udev 已防止 by-label/by-partlabel 跨盘，但没有改变磁盘上的分区名，所以不能据此认为 Supervisor 双介质健康检查也已通过。
++
++测试前 HA Core 容器未运行，80/8123 均无响应；预置 Core 镜像 2026.11.1 被 Supervisor 识别，但 Core 启动没有完成。这里记录的是测试前状态，不能归因于本次 A/B 更新，也不能以 A/B 切槽成功代替应用层验收。
++
++为减少已知 OpenVFD 停止等待，本轮仅在 `/run` 临时设置 5 秒停止超时；不改持久服务配置。Supervisor 停止仍按原服务超时处理。
++
++
++## 应用层与验收边界
++
++最终 Core 容器已运行，本机 `http://127.0.0.1:8123/` 跟随重定向后 HTTP 200；这说明最初未就绪的 Core 已完成启动，不再记录为最终持续故障。Mac 对 192.168.11.178:8123 的访问超时，因此本轮没有宣称跨网段客户端访问已通过。以太网为 connected，Wi-Fi 未连接。
++
++Supervisor 的 duplicate_os_installation / unhealthy 告警在最终 A 仍存在。A/B 安装、引导和成功确认正常，不代表该健康告警已修复。没有改写 eMMC 分区名、关闭检查或隐藏第二块存储设备来绕过它。
++
++本轮未对 SD 做故意破坏槽、内核 panic、用户态挂死或写入中掉电的故障注入；此前 eMMC 上的内核加载失败回退证据保留，但不冒充本轮 SD 故障测试。用户提供了已运行的新 SD；未由本轮重新烧录，也未采集其首次断电冷启动全流程。
++
++## 证据
++
++本地目录 `rk3528/ab-verification/`：
++
++- `20261118-sd-ota-b.txt`、`20261118-sd-ota-b-continued.txt`：第一次重启、SD B 启动。
++- `20261118-sd-verify-b.txt`：p5 根、SD 挂载与链接、B 自动成功确认。
++- `20261118-sd-ota-back-a.txt`：第二次重启、SD A 启动。
++- `20261118-sd-final-a.txt`：五个 eMMC 分区哈希、数据标记、引导文件、GPT、RAUC 最终状态。
++
++设备保留 `/mnt/data/r69-sd-ab/` 下的安装日志、eMMC 快照校验和、数据标记和最终检查日志。本轮仅验证和记录，没有改动内核/DTS/引导源码，不需要因此重新编译。
++
++
++### 最终 Supervisor API 核对
++
++`ha resolution info` 确认当前 unhealthy 原因为 `duplicate_os_installation`；另有 `multiple_data_disks` issue，引用非启动 eMMC 的 p8。这是 Supervisor/UDisks 对两个物理安装和两个 data 卷的识别，不能用正确的 systemd 挂载和 RAUC 链接检查替代。没有执行其 rename/adopt data disk 建议，也没有更改 eMMC 卷标。证据为 `ab-verification/20261118-sd-supervisor-health.txt`。
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/system.conf.gtpl b/buildroot-external/board/rockchip/rk3528_r69max/system.conf.gtpl
+new file mode 100644
+index 000000000..fb78b268f
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/system.conf.gtpl
+@@ -0,0 +1,28 @@
++[system]
++compatible={{ env "ota_compatible" }}
++mountprefix=/run/rauc
++statusfile=/mnt/boot/rauc.db
++bootloader=uboot
++
++[keyring]
++path=/etc/rauc/keyring.pem
++
++[slot.kernel.0]
++device=/dev/disk/by-partlabel/hassos-kernel0
++type=raw
++bootname=A
++
++[slot.rootfs.0]
++device=/dev/disk/by-partlabel/hassos-system0
++type=raw
++parent=kernel.0
++
++[slot.kernel.1]
++device=/dev/disk/by-partlabel/hassos-kernel1
++type=raw
++bootname=B
++
++[slot.rootfs.1]
++device=/dev/disk/by-partlabel/hassos-system1
++type=raw
++parent=kernel.1
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ab.py b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ab.py
+new file mode 100644
+index 000000000..8e5f6cde8
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ab.py
+@@ -0,0 +1,45 @@
++from pathlib import Path
++import subprocess,tempfile
++script=(Path(__file__).resolve().parent.parent / 'uboot-ab.ush').read_text()
++# Run the actual command flow with mocked U-Boot storage commands; hardware tests separate.
++mock=r'''
++setenv() { local key=$1; shift; printf -v "$key" '%s' "$*"; }
++env() {
++ case "$1" in
++ import) BOOT_ORDER=$ORDER; BOOT_A_LEFT=$A; BOOT_B_LEFT=$B; return "$IMPORT_FAIL";;
++ export) printf 'STORE %s %s %s\n' "$BOOT_ORDER" "$BOOT_A_LEFT" "$BOOT_B_LEFT" >> "$LOG";;
++ esac
++}
++mmc() { if [ "$1" = write ]; then return "$WRITE_FAIL"; fi; }
++part() { if [ "$1" = start ]; then r69_env_lba=1310720; else root_uuid="uuid-${2##*:}"; fi; }
++cmp.b() { return "${VERIFY_FAIL:-0}"; }
++run() { eval "${!1}"; }
++setexpr() { local key=$1; shift; printf -v "$key" '%s' "$(($1 $2 $3))"; }
++load() { printf 'LOAD %s %s\n' "$2" "$4" >> "$LOG"; [ "${2##*:}" != "$FAIL_PART" ]; }
++booti() { printf 'BOOT %s\n' "$bootargs" >> "$LOG"; exit 42; }
++devtype=mmc; devnum=0
++kernel_addr_r=0x02000000; fdt_addr_r=0x08300000
++'''
++cases=[
++ ('A first',dict(ORDER='A B',A='3',B='3'),42,'rauc.slot=A','STORE A B 2 3'),
++ ('B selected',dict(ORDER='B A',A='3',B='3'),42,'rauc.slot=B','STORE B A 3 2'),
++ ('A exhausted',dict(ORDER='A B',A='0',B='3'),42,'rauc.slot=B','STORE A B 0 2'),
++ ('A load failure falls back',dict(ORDER='A B',A='3',B='3',FAIL_PART='2'),42,'rauc.slot=B','STORE A B 2 2'),
++ ('write fails closed',dict(ORDER='A B',A='3',B='3',WRITE_FAIL='1'),0,None,None),
++ ('readback mismatch fails closed',dict(ORDER='A B',A='3',B='3',VERIFY_FAIL='1'),0,None,None),
++ ('both exhausted',dict(ORDER='A B',A='0',B='0'),0,None,None),
++ ('bad counter',dict(ORDER='A B',A='garbage',B='3'),0,None,None),
++ ('empty bootstate',dict(ORDER='',A='',B='',IMPORT_FAIL='1'),42,'rauc.slot=A','STORE A B 2 3'),
++]
++for name,params,expected,boot,store in cases:
++ with tempfile.TemporaryDirectory() as d:
++  log=Path(d)/'log'; log.touch()
++  defaults=dict(IMPORT_FAIL='0',WRITE_FAIL='0',FAIL_PART='none',LOG=str(log)); defaults.update(params)
++  import os
++  result=subprocess.run(['bash','-c',mock+'\n'+script],env={**os.environ,**defaults},capture_output=True,text=True)
++  data=log.read_text()
++  assert result.returncode==expected,(name,result.stdout,result.stderr)
++  assert (boot in data if boot else 'BOOT ' not in data),(name,data)
++  if store: assert store in data,(name,data)
++  if name=='both exhausted': assert not data,(name,data)
++  print('PASS',name)
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_factory_hash.py b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_factory_hash.py
+new file mode 100644
+index 000000000..bc8e0bced
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_factory_hash.py
+@@ -0,0 +1,9 @@
++from pathlib import Path
++import tempfile,subprocess,crypt
++repo=Path('/work1/projects/operating-system')
++with tempfile.TemporaryDirectory() as t:
++ p=Path(t)/'Makefile'
++ p.write_text('include '+str(repo/'buildroot-external/configs/rk3528_r69max_defconfig')+'\nall:\n\t@printf \'%s\' \'$(subst ",,$(BR2_TARGET_GENERIC_ROOT_PASSWD))\'\n')
++ h=subprocess.check_output(['make','--no-print-directory','-s','-f',str(p)],text=True)
++ assert h.startswith('$6$') and crypt.crypt('1234',h)==h
++ print('PASS Make dollar escaping and factory root password hash')
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_import.py b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_import.py
+new file mode 100644
+index 000000000..e89e45527
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_import.py
+@@ -0,0 +1,23 @@
++from pathlib import Path
++import os,subprocess,tempfile
++repo=Path('/work1/projects/operating-system')
++s=(repo/'buildroot-external/rootfs-overlay/usr/sbin/haos-config').read_text()
++block=s[s.index('SSH_SERVICE=dropbear'):s.index('\n##\n# timesyncd')]
++for name,openssh,incoming,existing,expected,action in [
++ ('openssh key import',True,'new-key\n','old-key\n','new-key\n','start sshd'),
++ ('openssh network only preserves',True,None,'old-key\n','old-key\n','start sshd'),
++ ('openssh empty revokes keys only',True,'','old-key\n','','start sshd'),
++ ('dropbear import unchanged',False,'new-key\n','old-key\n','new-key\n','start dropbear'),
++ ('dropbear missing revokes unchanged',False,None,'old-key\n',None,'stop dropbear')]:
++ with tempfile.TemporaryDirectory() as t:
++  p=Path(t);(p/'config').mkdir();(p/'ssh').mkdir()
++  auth=p/'ssh/authorized_keys';auth.write_text(existing)
++  if incoming is not None:(p/'config/authorized_keys').write_text(incoming)
++  if openssh:(p/'sshd').write_text('#!/bin/sh\n');(p/'sshd').chmod(0o755)
++  script=block.replace('/usr/sbin/sshd',str(p/'sshd')).replace('/root/.ssh',str(p/'ssh'))
++  shell='systemctl() { printf "%s %s\\n" "$1" "$2" >> "$LOG"; }\n'+script
++  r=subprocess.run(['sh','-c',shell],env={**os.environ,'CONFIG_DIR':str(p/'config'),'LOG':str(p/'log')},capture_output=True,text=True)
++  assert r.returncode==0,(name,r.stderr)
++  assert (auth.read_text() if auth.exists() else None)==expected,name
++  assert (p/'log').read_text().strip()==action,(name,(p/'log').read_text())
++  print('PASS',name)
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_prepare.py b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_prepare.py
+new file mode 100644
+index 000000000..9b6110ca8
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_prepare.py
+@@ -0,0 +1,29 @@
++from pathlib import Path
++import subprocess,tempfile,hashlib,os
++b=Path('/work1/projects/operating-system/buildroot-external/board/rockchip/rk3528_r69max')
++s=(b/'rootfs-overlay/usr/libexec/r69-openssh-prepare').read_text()
++with tempfile.TemporaryDirectory() as t:
++ p=Path(t);(p/'rootssh').mkdir();(p/'rootssh/authorized_keys').write_text('test-key\n')
++ validator=p/'validate';validator.write_text('#!/bin/sh\nexit 0\n');validator.chmod(0o755)
++ script=s.replace('/mnt/overlay/etc/ssh',str(p/'hostkeys')).replace('/root/.ssh',str(p/'rootssh')).replace('/run/sshd',str(p/'runsshd')).replace('/usr/sbin/sshd',str(validator))
++ for i in range(2):
++  subprocess.run(['sh','-c',script],check=True)
++  key=p/'hostkeys/ssh_host_ed25519_key'
++  digest=hashlib.sha256(key.read_bytes()).hexdigest()
++  if i==0:first=digest
++  else:assert digest==first,'host key changed on second start'
++  assert key.stat().st_mode&0o777==0o600
++  assert (p/'hostkeys').stat().st_mode&0o777==0o700
++  assert (p/'rootssh/authorized_keys').stat().st_mode&0o777==0o600
++  assert not list((p/'hostkeys').glob('.keygen.*'))
++ print('PASS generate host key, private modes, cleanup, stable key on restart')
++ # An existing regular OpenSSH executable must survive Dropbear cleanup.
++ target=p/'target';(target/'usr/bin').mkdir(parents=True);(target/'usr/sbin').mkdir()
++ (target/'usr/bin/ssh').symlink_to('../sbin/dropbear')
++ (target/'usr/bin/scp').write_text('openssh')
++ (target/'usr/sbin/dropbear').write_text('old')
++ subprocess.run(['sh',str(b/'post-build.sh'),str(target)],check=True)
++ assert not (target/'usr/bin/ssh').is_symlink()
++ assert (target/'usr/bin/scp').read_text()=='openssh'
++ assert not (target/'usr/sbin/dropbear').exists()
++ print('PASS remove stale Dropbear aliases and retain regular OpenSSH files')
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_root_auth.py b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_root_auth.py
+new file mode 100644
+index 000000000..b150ba177
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/tests/test_ssh_root_auth.py
+@@ -0,0 +1,28 @@
++from pathlib import Path
++import tempfile,subprocess
++b=Path('/work1/projects/operating-system/buildroot-external/board/rockchip/rk3528_r69max')
++s=(b/'rootfs-overlay/usr/libexec/r69-root-auth-prepare').read_text()
++with tempfile.TemporaryDirectory() as t:
++ p=Path(t);f=p/'factory';f.mkdir();a=p/'auth'
++ (f/'passwd.initial').write_text('root:x:0:0:root:/root:/bin/sh\nsshd:x:75:75:sshd:/var/empty:/bin/false\n')
++ (f/'shadow.initial').write_text('root:FACTORY:1:0:99999:7:::\nsshd:*:1:0:99999:7:::\n')
++ script=s.replace('/usr/share/r69-openssh',str(f)).replace('/mnt/overlay/etc/haos-auth',str(a))
++ subprocess.run(['sh','-c',script],check=True)
++ assert (a/'shadow').read_text()==(f/'shadow.initial').read_text()
++ (a/'shadow').write_text('root:CUSTOMER_CHANGED:234:0:99999:7:::\nsshd:*:1:0:99999:7:::\n')
++ (f/'shadow.initial').write_text('root:NEW_FACTORY:2:0:99999:7:::\nsshd:*:2:0:99999:7:::\nservice:*:2:0:99999:7:::\n')
++ (f/'passwd.initial').write_text('root:x:0:0:root:/root:/bin/sh\nsshd:x:76:76:sshd:/var/empty:/bin/false\nservice:x:77:77:svc:/:/bin/false\n')
++ subprocess.run(['sh','-c',script],check=True)
++ assert (a/'shadow').read_text().startswith('root:CUSTOMER_CHANGED:234:')
++ assert 'service:*:' in (a/'shadow').read_text()
++ assert 'sshd:x:76:76:' in (a/'passwd').read_text()
++ assert (a/'shadow').stat().st_mode&0o777==0o600
++ assert (a/'passwd').stat().st_mode&0o777==0o644
++ assert a.stat().st_mode&0o777==0o755
++ assert not list(a.glob('.prepare.*'))
++ print('PASS first seed, root password retention, account refresh and permissions')
++ (a/'shadow').write_text('damaged\n')
++ result=subprocess.run(['sh','-c',script],capture_output=True)
++ assert result.returncode!=0
++ assert (a/'shadow').read_text()=='damaged\n'
++ print('PASS corrupted root entry fails without resetting customer password')
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-ab.ush b/buildroot-external/board/rockchip/rk3528_r69max/uboot-ab.ush
+new file mode 100644
+index 000000000..40c403318
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-ab.ush
+@@ -0,0 +1,73 @@
++# New proper only. Vendor fallback remains the independent FAT slot-A script.
++if test "${devtype}" != "mmc"; then
++    echo "R69MAX A/B: unsupported boot device"
++    exit
++fi
++if test "${devnum}" = "0"; then
++    setenv r69_boot_medium emmc
++else
++    setenv r69_boot_medium sd
++fi
++setenv kernel_addr_r 0x02000000
++setenv fdt_addr_r 0x08300000
++# Dedicated scratch space, outside proper, script, kernel and FDT buffers.
++setenv r69_env_addr 0x06000000
++setenv BOOT_ORDER
++setenv BOOT_A_LEFT
++setenv BOOT_B_LEFT
++setenv MACHINE_ID
++if part start mmc ${devnum} 6 r69_env_lba && mmc dev ${devnum}; then
++    if mmc read ${r69_env_addr} ${r69_env_lba} 0x40; then
++        if env import -c ${r69_env_addr} 0x8000 BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT MACHINE_ID; then
++            echo "R69MAX A/B: loaded bootstate"
++        else
++            echo "R69MAX A/B: initializing bootstate"
++        fi
++    else
++        echo "R69MAX A/B: bootstate read failed"
++        exit
++    fi
++else
++    echo "R69MAX A/B: bootstate partition unavailable"
++    exit
++fi
++test -n "${BOOT_ORDER}" || setenv BOOT_ORDER "A B"
++test -n "${BOOT_A_LEFT}" || setenv BOOT_A_LEFT 3
++test -n "${BOOT_B_LEFT}" || setenv BOOT_B_LEFT 3
++# Reject malformed counters before arithmetic or persistent writes.
++if test "${BOOT_A_LEFT}" != "0" && test "${BOOT_A_LEFT}" != "1" && test "${BOOT_A_LEFT}" != "2" && test "${BOOT_A_LEFT}" != "3"; then
++    echo "R69MAX A/B: invalid A counter"
++    exit
++fi
++if test "${BOOT_B_LEFT}" != "0" && test "${BOOT_B_LEFT}" != "1" && test "${BOOT_B_LEFT}" != "2" && test "${BOOT_B_LEFT}" != "3"; then
++    echo "R69MAX A/B: invalid B counter"
++    exit
++fi
++setenv r69_store 'env export -c -s 0x8000 ${r69_env_addr} BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT MACHINE_ID && mmc write ${r69_env_addr} ${r69_env_lba} 0x40 && mmc read 0x06100000 ${r69_env_lba} 0x40 && cmp.b ${r69_env_addr} 0x06100000 0x8000'
++for r69_slot in ${BOOT_ORDER}; do
++    setenv r69_kernel_part
++    if test "${r69_slot}" = "A" && test ${BOOT_A_LEFT} -gt 0; then
++        setexpr BOOT_A_LEFT ${BOOT_A_LEFT} - 1
++        setenv r69_kernel_part 2
++        setenv r69_root_part 3
++    elif test "${r69_slot}" = "B" && test ${BOOT_B_LEFT} -gt 0; then
++        setexpr BOOT_B_LEFT ${BOOT_B_LEFT} - 1
++        setenv r69_kernel_part 4
++        setenv r69_root_part 5
++    fi
++    if test -n "${r69_kernel_part}"; then
++        # Persist attempt before loading; never launch a kernel on write failure.
++        if run r69_store; then
++            echo "R69MAX A/B: trying slot ${r69_slot}"
++            if part uuid mmc ${devnum}:${r69_root_part} root_uuid && load mmc ${devnum}:${r69_kernel_part} ${kernel_addr_r} Image && load mmc ${devnum}:${r69_kernel_part} ${fdt_addr_r} rk3528-r69max.dtb; then
++                setenv bootargs "root=PARTUUID=${root_uuid} rootfstype=erofs ro rootwait panic=10 rauc.slot=${r69_slot} r69.ab=1 console=ttyS0,1500000 earlycon=uart8250,mmio32,0xff9f0000 zram.enabled=1 zram.num_devices=3 r69.boot_medium=${r69_boot_medium}"
++                booti ${kernel_addr_r} - ${fdt_addr_r}
++            fi
++        else
++            echo "R69MAX A/B: bootstate write failed"
++            exit
++        fi
++    fi
++done
++# Keep exhausted state visible; do not silently refill counters and loop forever.
++echo "R69MAX A/B: no bootable slot; use vendor rescue script"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/build.sh b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/build.sh
+new file mode 100644
+index 000000000..717062afb
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/build.sh
+@@ -0,0 +1,54 @@
++#!/usr/bin/env bash
++# Run inside the HAOS build container, using its cross compiler and host tools.
++set -euo pipefail
++if [[ $# != 4 || ( $3 != sd && $3 != emmc ) ]]; then
++    echo "Usage: $0 HOST_DIR CACHE_DIR sd|emmc OUTPUT_DIR" >&2
++    exit 2
++fi
++host=$(realpath "$1")
++cache=$(realpath "$2")
++medium=$3
++mkdir -p "$4"
++out=$(realpath "$4")
++board=$(cd "$(dirname "$0")/.." && pwd)
++archive=$cache/dl/uboot/u-boot-2026.04.tar.bz2
++echo "ac7c04b8b7004923b00a4e5d6699c5df4d21233bac9fda690d8cfbc209fff2fd  $archive" | sha256sum -c -
++work=$(mktemp -d "$out/.proper.XXXXXX")
++trap 'rm -rf "$work"' EXIT
++tar -xf "$archive" -C "$work"
++cd "$work/u-boot-2026.04"
++for fix in "$board/uboot-proper/patches/"*.patch; do
++    patch -p1 < "$fix"
++done
++cp "$board/uboot-proper/r69max-rk3528-auto_defconfig" configs/r69max-rk3528_defconfig
++if [[ $medium == emmc ]]; then
++    sed -i 's/setenv devnum 1; if fatload mmc 1:1/setenv devnum 0; if fatload mmc 0:1/' configs/r69max-rk3528_defconfig
++fi
++cp "$board/uboot-proper/rk3528-r69max.dts" arch/arm/dts/
++export CROSS_COMPILE="$host/bin/aarch64-buildroot-linux-gnu-"
++export PATH="$host/bin:$PATH"
++export BISON_PKGDATADIR="$host/share/bison"
++export LD_LIBRARY_PATH="$host/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
++make r69max-rk3528_defconfig
++make NO_PYTHON=1 -j"${R69_UBOOT_JOBS:-4}" HOSTCFLAGS="-I$host/include" HOSTLDFLAGS="-L$host/lib -Wl,-rpath,$host/lib" u-boot.bin
++for config in CONFIG_CMD_SQUASHFS=y CONFIG_FS_SQUASHFS=y CONFIG_LZO=y CONFIG_CMD_BOOTI=y CONFIG_CMD_FS_GENERIC=y; do
++    grep -qx "$config" .config
++done
++tools/mkimage -A arm64 -O u-boot -T standalone -C none -a 0x00800000 -e 0x00800000 -n "R69MAX $medium A/B proper" -d u-boot.bin "$out/u-boot-r69max-auto.img"
++python3 - "$board/uboot-proper/handoff.ush" "$out" "$medium" <<'PY'
++from pathlib import Path
++import re,sys,zlib
++source,out,medium=Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]
++image=(out/'u-boot-r69max-auto.img').read_bytes()
++crc=zlib.crc32(image)
++s=source.read_text()
++# All lengths and both byte orders are derived from the image just built.
++s=s.replace('0xa4d10',hex(len(image))).replace('0x35fbcbcb',f'0x{crc:08x}').replace('0xcbcbfb35',f'0x{int.from_bytes(crc.to_bytes(4,"big"),"little"):08x}')
++if medium=='emmc': s=s.replace('mmc 1:1','mmc 0:1')
++(out/'handoff.ush').write_text(s)
++PY
++tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX proper handoff" -d "$out/handoff.ush" "$out/boot.scr"
++tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX A/B" -d "$board/uboot-ab.ush" "$out/haos-boot.scr"
++tools/mkimage -A arm64 -O linux -T script -C none -n "R69MAX rescue slot A" -d "$board/uboot-boot.ush" "$out/boot-vendor.scr"
++cp .config "$out/proper.config"
++(cd "$out" && sha256sum u-boot-r69max-auto.img boot.scr haos-boot.scr boot-vendor.scr > proper-build.sha256)
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/patches/0001-sdhci-r69max-reset-data-before-write.patch b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/patches/0001-sdhci-r69max-reset-data-before-write.patch
+new file mode 100644
+index 000000000..9b1ba49b2
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/patches/0001-sdhci-r69max-reset-data-before-write.patch
+@@ -0,0 +1,24 @@
++--- a/drivers/mmc/sdhci.c
+++++ b/drivers/mmc/sdhci.c
++@@ -245,6 +245,21 @@
++ 		time++;
++ 		udelay(1000);
++ 	}
+++
+++#if CONFIG_IS_ENABLED(DM_MMC)
+++	/*
+++	 * R69MAX RK3528 handoff: the first write after MMC reinitialization
+++	 * otherwise reports DATA_CRC | DATA_END_BIT. Resetting only the data
+++	 * path before a write avoids the fault in both PIO and SDMA modes.
+++	 * Keep this opt-in for the verified board; other hosts are unchanged.
+++	 */
+++	if (data && data->flags == MMC_DATA_WRITE &&
+++	    dev_read_bool(dev, "r69max,reset-data-before-write")) {
+++		sdhci_reset(host, SDHCI_RESET_DATA);
+++		if (sdhci_readb(host, SDHCI_SOFTWARE_RESET) & SDHCI_RESET_DATA)
+++			return -ETIMEDOUT;
+++	}
+++#endif
++ 
++ 	sdhci_writel(host, SDHCI_INT_ALL_MASK, SDHCI_INT_STATUS);
++ 
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
+index a3587d1c4..bb2991b83 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/r69max-rk3528-auto_defconfig
+@@ -42,3 +42,6 @@ CONFIG_ENV_IS_NOWHERE=y
+ # CONFIG_ENV_IS_IN_MMC is not set
+ # CONFIG_TOOLS_MKEFICAPSULE is not set
+ CONFIG_BOOTCOMMAND="setenv devtype mmc; setenv devnum 1; if fatload mmc 1:1 0x04000000 haos-boot.scr; then source 0x04000000; fi"
++CONFIG_CMD_SQUASHFS=y
++CONFIG_FS_SQUASHFS=y
++CONFIG_LZO=y
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
+index 4a5da5aa6..a802c8dfa 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-proper/rk3528-r69max.dts
+@@ -22,6 +22,8 @@
+ };
+ 
+ &sdhci {
++	/* Board-scoped workaround for the first write after reinitialization. */
++	r69max,reset-data-before-write;
+ 	bus-width = <8>;
+ 	cap-mmc-highspeed;
+ 	max-frequency = <52000000>;
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+index 79da98d4f..5584ece85 100644
+--- a/buildroot-external/configs/rk3528_r69max_defconfig
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -13,7 +13,7 @@ BR2_INIT_SYSTEMD=y
+ # BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+ BR2_TARGET_LOCALTIME=""
+ BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_HAOS_PATH)/rootfs-overlay $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/rootfs-overlay"
+-BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-build.sh"
++BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-build.sh $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/post-build.sh"
+ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-image.sh"
+ BR2_ROOTFS_POST_SCRIPT_ARGS="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/haos-hook.sh"
+ BR2_LINUX_KERNEL=y
+@@ -101,8 +101,12 @@ BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
+ BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
+ BR2_PACKAGE_DHCP=y
+ BR2_PACKAGE_DHCP_CLIENT=y
+-BR2_PACKAGE_DROPBEAR=y
+-BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS=y
++# BR2_PACKAGE_DROPBEAR is not set
++BR2_PACKAGE_OPENSSH=y
++# BR2_PACKAGE_OPENSSH_CLIENT is not set
++BR2_PACKAGE_OPENSSH_SERVER=y
++BR2_PACKAGE_OPENSSH_KEY_UTILS=y
++BR2_PACKAGE_OPENSSH_SANDBOX=y
+ # BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
+ BR2_PACKAGE_IPROUTE2=y
+ BR2_PACKAGE_IPTABLES_NFTABLES=y
+@@ -124,6 +128,8 @@ BR2_PACKAGE_AUDIT=y
+ BR2_PACKAGE_DOCKER_CLI=y
+ BR2_PACKAGE_DOCKER_ENGINE=y
+ BR2_PACKAGE_PROCPS_NG=y
++BR2_PACKAGE_UBOOT_TOOLS=y
++BR2_PACKAGE_UBOOT_TOOLS_FWPRINTENV=y
+ BR2_PACKAGE_RAUC=y
+ BR2_PACKAGE_RAUC_DBUS=y
+ BR2_PACKAGE_RAUC_NETWORK=y
+@@ -165,3 +171,7 @@ BR2_PACKAGE_HOST_TEMPIO=y
+ BR2_PACKAGE_UDISKS2=y
+ BR2_PACKAGE_AIC8800_R69=y
+ BR2_PACKAGE_OPENVFD_R69=y
++
++BR2_TARGET_ENABLE_ROOT_LOGIN=y
++BR2_TARGET_GENERIC_ROOT_PASSWD="$$6$$6XkJgUELYLrkVudH$$XBQ.ncsMVxYgMK3KZmxw0fpa53xmfA34g9P3a32kljSpd4Z8YjBSPB0NWZ1m4M.UNr9FKsnCt0qGET.sQZ3ql."
++BR2_ROOTFS_POST_FAKEROOT_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/post-fakeroot.sh"
+diff --git a/buildroot-external/rootfs-overlay/usr/sbin/haos-config b/buildroot-external/rootfs-overlay/usr/sbin/haos-config
+index 3818da742..072a18b52 100755
+--- a/buildroot-external/rootfs-overlay/usr/sbin/haos-config
++++ b/buildroot-external/rootfs-overlay/usr/sbin/haos-config
+@@ -70,17 +70,25 @@ if [ -d "${CONFIG_DIR}/udev" ]; then
+ fi
+ 
+ ##
+-# SSH know hosts
++# SSH known hosts
++# Select the host daemon shipped by this board. Never start an app/container.
++SSH_SERVICE=dropbear
++if [ -x /usr/sbin/sshd ]; then
++    SSH_SERVICE=sshd
++fi
+ if [ -f "${CONFIG_DIR}/authorized_keys" ]; then
+     echo "[Info] Update SSH authorized_keys!"
+-
+-    cp -f ${CONFIG_DIR}/authorized_keys /root/.ssh/authorized_keys
++    cp -f "${CONFIG_DIR}/authorized_keys" /root/.ssh/authorized_keys
+     chmod 600 /root/.ssh/authorized_keys
+-
+-    systemctl start dropbear > /dev/null 2>&1
++    # Empty authorized_keys revokes keys; host password login remains available.
++    systemctl start "${SSH_SERVICE}" > /dev/null 2>&1
++elif [ "${SSH_SERVICE}" = sshd ]; then
++    # Network-only imports must not revoke an existing host SSH key.
++    # Password login is independent of optional authorized_keys.
++    echo "[Info] Preserve existing OpenSSH authorized_keys"
++    systemctl start sshd > /dev/null 2>&1
+ else
+     echo "[Info] Stop SSH debug access"
+-
+     rm -f /root/.ssh/authorized_keys
+     systemctl stop dropbear > /dev/null 2>&1
+ fi
+diff --git a/buildroot-external/scripts/hdd-image.sh b/buildroot-external/scripts/hdd-image.sh
+index 0506c73a6..4e19c310c 100755
+--- a/buildroot-external/scripts/hdd-image.sh
++++ b/buildroot-external/scripts/hdd-image.sh
+@@ -24,7 +24,11 @@ function create_disk_image() {
+     export ota_compatible ota_version
+     # variables used in genimage configs
+     export BOOTSTATE_SIZE SYSTEM_SIZE KERNEL_SIZE OVERLAY_SIZE
+-    RAUC_MANIFEST=$(tempio -template "${BR2_EXTERNAL_HAOS_PATH}/ota/manifest.raucm.gtpl")
++    local manifest_template="${BR2_EXTERNAL_HAOS_PATH}/ota/manifest.raucm.gtpl"
++    if [ -f "${BOARD_DIR}/manifest.raucm.gtpl" ]; then
++        manifest_template="${BOARD_DIR}/manifest.raucm.gtpl"
++    fi
++    RAUC_MANIFEST=$(tempio -template "${manifest_template}")
+     IMAGE_NAME="$(haos_image_basename)"
+     BOOT_SPL_TYPE=$(test "$BOOT_SPL" == "true" && echo "spl" || echo "nospl")
+     export RAUC_MANIFEST IMAGE_NAME BOOT_SPL_TYPE
+diff --git a/buildroot-external/scripts/rauc.sh b/buildroot-external/scripts/rauc.sh
+index 963718ddb..85fdfb666 100755
+--- a/buildroot-external/scripts/rauc.sh
++++ b/buildroot-external/scripts/rauc.sh
+@@ -19,12 +19,17 @@ function write_rauc_config() {
+     local ota_compatible
+     ota_compatible="$(haos_rauc_compatible)"
+ 
++    local system_template="${BR2_EXTERNAL_HAOS_PATH}/ota/system.conf.gtpl"
++    if [ -f "${BOARD_DIR}/system.conf.gtpl" ]; then
++        system_template="${BOARD_DIR}/system.conf.gtpl"
++    fi
++
+     export ota_compatible
+     export BOOTLOADER PARTITION_TABLE_TYPE BOOT_SPL
+ 
+     (
+         "${HOST_DIR}/bin/tempio" \
+-            -template "${BR2_EXTERNAL_HAOS_PATH}/ota/system.conf.gtpl"
++            -template "${system_template}"
+     ) > "${TARGET_DIR}/etc/rauc/system.conf"
+ }
+ 
+-- 
+2.25.1
+

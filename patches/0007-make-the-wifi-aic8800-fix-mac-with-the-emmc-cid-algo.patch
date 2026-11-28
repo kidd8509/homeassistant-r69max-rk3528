@@ -1,0 +1,313 @@
+From 2984ddd59a27e1487ac50fa73a41107a50548af7 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Wed, 18 Nov 2026 07:50:46 +0800
+Subject: [PATCH 07/10] make the wifi aic8800 fix mac with the emmc cid
+ algorithm fixing the issue of wifi being dhcp by remote dhcp server
+
+---
+ .../rk3528_r69max/install-emmc-image.sh       | 14 +--
+ .../udev/rules.d/61-r69max-boot-medium.rules  | 13 +++
+ .../rockchip/rk3528_r69max/uboot-boot.ush     |  7 +-
+ .../configs/rk3528_r69max_defconfig           |  2 +-
+ .../0003-require-hardware-wifi-mac.patch      | 93 +++++++++++++++++++
+ .../package/aic8800-r69/aic8800-r69-load      | 42 +++++++++
+ .../aic8800-r69/aic8800-r69-load.service      | 12 +++
+ .../package/aic8800-r69/aic8800-r69.conf      |  2 +
+ .../package/aic8800-r69/aic8800-r69.mk        |  8 +-
+ .../rootfs-overlay/usr/libexec/haos-expand    |  6 +-
+ 10 files changed, 188 insertions(+), 11 deletions(-)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
+ create mode 100644 buildroot-external/package/aic8800-r69/0003-require-hardware-wifi-mac.patch
+ create mode 100644 buildroot-external/package/aic8800-r69/aic8800-r69-load
+ create mode 100644 buildroot-external/package/aic8800-r69/aic8800-r69-load.service
+ create mode 100644 buildroot-external/package/aic8800-r69/aic8800-r69.conf
+
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh b/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
+index 70071727f..c19998937 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
++++ b/buildroot-external/board/rockchip/rk3528_r69max/install-emmc-image.sh
+@@ -23,12 +23,14 @@ for path in /sys/class/block/mmcblk*; do
+     target=$candidate
+ done
+ [ -n "$target" ] || fail "No eMMC user area found."
+-boot=$(findmnt -n -o SOURCE /mnt/boot)
+-boot_disk=$(lsblk -dn -o PKNAME "$boot")
+-[ "$(cat "/sys/class/block/$boot_disk/device/type")" = SD ] || fail "Boot HAOS from SD first."
+-for mount_path in /mnt/data /mnt/overlay; do
+-    source=$(findmnt -n -o SOURCE --mountpoint "$mount_path")
+-    [ "$(lsblk -dn -o PKNAME "$source")" = "$boot_disk" ] || fail "$mount_path is not on the boot SD."
++root=$(findmnt -n -o SOURCE --mountpoint /)
++boot_disk=$(lsblk -dn -o PKNAME "$root")
++[ -n "$boot_disk" ] && [ "$(cat "/sys/class/block/$boot_disk/device/type")" = SD ] \
++    || fail "The HAOS root filesystem must be on SD."
++for mount_path in /mnt/boot /mnt/data /mnt/overlay; do
++    source=$(findmnt -n -o SOURCE --mountpoint "$mount_path") || fail "$mount_path is not mounted."
++    [ "$(lsblk -dn -o PKNAME "$source")" = "$boot_disk" ] \
++        || fail "Mixed boot media: $mount_path is on $source. Boot a maintenance SD image that mounts all HAOS partitions from SD."
+ done
+ if lsblk -nr -o MOUNTPOINTS "$target" | grep -q '[^[:space:]]'; then
+     fail "Unmount all target partitions and disable any target swap first."
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
+new file mode 100644
+index 000000000..9672a62ea
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/udev/rules.d/61-r69max-boot-medium.rules
+@@ -0,0 +1,13 @@
++# Remove HAOS filesystem label links belonging to the other boot medium.
++SUBSYSTEM!="block", GOTO="r69max_boot_medium_end"
++ENV{DEVTYPE}!="partition", GOTO="r69max_boot_medium_end"
++ENV{ID_FS_LABEL}!="hassos-boot|hassos-overlay|hassos-data", GOTO="r69max_boot_medium_end"
++IMPORT{cmdline}="r69.boot_medium"
++ENV{r69.boot_medium}=="sd", ATTRS{type}=="MMC", GOTO="r69max_ignore_label"
++ENV{r69.boot_medium}=="emmc", ATTRS{type}=="SD", GOTO="r69max_ignore_label"
++GOTO="r69max_boot_medium_end"
++
++LABEL="r69max_ignore_label"
++SYMLINK-="disk/by-label/$env{ID_FS_LABEL_ENC}"
++
++LABEL="r69max_boot_medium_end"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+index f258c3247..5c34c673c 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+@@ -2,9 +2,14 @@
+ # The HAOS image layout places hassos-boot at 1 and hassos-system0 at 3.
+ # The vendor U-Boot supports part uuid but lacks part number.
+ if test "${devtype}" = "mmc"; then
++    if test "${devnum}" = "0"; then
++        setenv r69_boot_medium emmc
++    else
++        setenv r69_boot_medium sd
++    fi
+     if part uuid mmc ${devnum}:3 root_uuid; then
+         if fatload mmc ${devnum}:1 ${kernel_addr_r} Image && fatload mmc ${devnum}:1 ${fdt_addr_r} rk3528-r69max.dtb; then
+-            setenv bootargs "root=PARTUUID=${root_uuid} rootfstype=erofs ro rootwait rauc.slot=A console=ttyS0,1500000 earlycon=uart8250,mmio32,0xff9f0000 zram.enabled=1 zram.num_devices=3"
++            setenv bootargs "root=PARTUUID=${root_uuid} rootfstype=erofs ro rootwait rauc.slot=A console=ttyS0,1500000 earlycon=uart8250,mmio32,0xff9f0000 zram.enabled=1 zram.num_devices=3 r69.boot_medium=${r69_boot_medium}"
+             booti ${kernel_addr_r} - ${fdt_addr_r}
+         fi
+     fi
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+index 89d521a65..79da98d4f 100644
+--- a/buildroot-external/configs/rk3528_r69max_defconfig
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -12,7 +12,7 @@ BR2_TARGET_GENERIC_ISSUE="Welcome to Home Assistant"
+ BR2_INIT_SYSTEMD=y
+ # BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+ BR2_TARGET_LOCALTIME=""
+-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_HAOS_PATH)/rootfs-overlay"
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_HAOS_PATH)/rootfs-overlay $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/rootfs-overlay"
+ BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-build.sh"
+ BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-image.sh"
+ BR2_ROOTFS_POST_SCRIPT_ARGS="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/haos-hook.sh"
+diff --git a/buildroot-external/package/aic8800-r69/0003-require-hardware-wifi-mac.patch b/buildroot-external/package/aic8800-r69/0003-require-hardware-wifi-mac.patch
+new file mode 100644
+index 000000000..67e6d5976
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/0003-require-hardware-wifi-mac.patch
+@@ -0,0 +1,93 @@
++Prefer the firmware Wi-Fi MAC or use an explicitly provisioned board MAC.
++
++--- a/aic8800_fdrv/rwnx_main.c
+++++ b/aic8800_fdrv/rwnx_main.c
++@@ -6032,6 +6032,10 @@
++ extern void *aicwf_prealloc_txq_alloc(size_t size);
++ extern char default_ccode[];
++ 
+++static char *board_mac;
+++module_param(board_mac, charp, 0444);
+++MODULE_PARM_DESC(board_mac, "Provisioned board Wi-Fi MAC used when firmware has none");
+++
++ int rwnx_cfg80211_init(struct rwnx_plat *rwnx_plat, void **platform_data)
++ {
++ 	struct rwnx_hw *rwnx_hw;
++@@ -6040,11 +6044,10 @@
++ 	struct wiphy *wiphy;
++ 	struct rwnx_vif *vif;
++ 	int i;
++-	u8 dflt_mac[ETH_ALEN] = { 0x88, 0x00, 0x33, 0x77, 0x10, 0x99};
++ 	u8 addr_str[20];
++ 	//struct mm_set_rf_calib_cfm cfm;
++ 	struct mm_get_fw_version_cfm fw_version;
++-	u8_l mac_addr_efuse[ETH_ALEN];
+++	struct mm_get_mac_addr_cfm mac_cfm = {};
++ 	struct aicbsp_feature_t feature;
++ 	struct mm_set_stack_start_cfm set_start_cfm;
++ #ifdef CONFIG_TEMP_COMP
++@@ -6058,7 +6061,6 @@
++ 	memset(fw_path, 0, 200);
++ 	aicbsp_get_feature(&feature, fw_path);
++ 
++-	get_random_bytes(&dflt_mac[4], 2);
++ #ifdef CONFIG_POWER_LIMIT
++ 	memcpy(country_code, default_ccode, 4);
++ #endif
++@@ -6117,7 +6119,7 @@
++ 		goto err_config;
++ 	}
++ #else
++-	memcpy(init_conf.mac_addr, dflt_mac, ETH_ALEN);
+++	eth_zero_addr(init_conf.mac_addr);
++ #endif
++ 
++ 	rwnx_hw->vif_started = 0;
++@@ -6303,28 +6305,25 @@
++ 
++ 
++ #ifdef CONFIG_USE_CUSTOMER_MAC
++-    ret = rwnx_get_custom_mac_addr(mac_addr_efuse);
++-	if (ret){
++-        AICWFDBG(LOGERROR, "%s read mac fail use default mac\r\n", __func__);
++-        memcpy(init_conf.mac_addr, dflt_mac, ETH_ALEN);
++-    }
++-#else
++-	ret = rwnx_send_get_macaddr_req(rwnx_hw, (struct mm_get_mac_addr_cfm *)mac_addr_efuse);
++-	if (ret)
++-		goto err_lmac_reqs;
++-#endif
++-
++-	if (mac_addr_efuse[0] | mac_addr_efuse[1] | mac_addr_efuse[2] | mac_addr_efuse[3]) {
++-		memcpy(init_conf.mac_addr, mac_addr_efuse, ETH_ALEN);
++-	}else{
++-        memcpy(init_conf.mac_addr, dflt_mac, ETH_ALEN);
++-    }
++-
++-
++-	AICWFDBG(LOGINFO, "get macaddr: %02x:%02x:%02x:%02x:%02x:%02x\r\n",
++-			mac_addr_efuse[0], mac_addr_efuse[1], mac_addr_efuse[2],
++-			mac_addr_efuse[3], mac_addr_efuse[4], mac_addr_efuse[5]);
++-	memcpy(wiphy->perm_addr, init_conf.mac_addr, ETH_ALEN);
+++	ret = rwnx_get_custom_mac_addr(mac_cfm.mac_addr);
+++#else
+++	ret = rwnx_send_get_macaddr_req(rwnx_hw, &mac_cfm);
+++#endif
+++	if (ret || !is_valid_ether_addr(mac_cfm.mac_addr)) {
+++		wiphy_warn(wiphy, "Firmware Wi-Fi MAC unavailable: %pM (%d)\n",
+++			   mac_cfm.mac_addr, ret);
+++		if (!board_mac || !mac_pton(board_mac, mac_cfm.mac_addr) ||
+++		    !is_valid_ether_addr(mac_cfm.mac_addr)) {
+++			wiphy_err(wiphy, "No valid provisioned board Wi-Fi MAC\n");
+++			ret = -EADDRNOTAVAIL;
+++			goto err_lmac_reqs;
+++		}
+++		wiphy_info(wiphy, "Using provisioned Wi-Fi MAC %pM\n", mac_cfm.mac_addr);
+++	} else {
+++		wiphy_info(wiphy, "Using hardware Wi-Fi MAC %pM\n", mac_cfm.mac_addr);
+++	}
+++	ether_addr_copy(init_conf.mac_addr, mac_cfm.mac_addr);
+++	ether_addr_copy(wiphy->perm_addr, mac_cfm.mac_addr);
++ 
++ 	/* Reset FW */
++ 	ret = rwnx_send_reset(rwnx_hw);
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69-load b/buildroot-external/package/aic8800-r69/aic8800-r69-load
+new file mode 100644
+index 000000000..37f55e8e3
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69-load
+@@ -0,0 +1,42 @@
++#!/bin/sh
++set -eu
++
++read_emmc_cid() {
++    local path suffix candidate cid=
++    for path in /sys/class/block/mmcblk*; do
++        suffix=${path##*/mmcblk}
++        case "$suffix" in ""|*[!0-9]*) continue ;; esac
++        [ -r "$path/device/type" ] && [ "$(cat "$path/device/type")" = MMC ] || continue
++        [ -z "$cid" ] || return 2
++        candidate=$(cat "$path/device/cid") || return 2
++        case "$candidate" in *[!0-9a-fA-F]*|00000000000000000000000000000000) return 2 ;; esac
++        [ "${#candidate}" = 32 ] || return 2
++        cid=$candidate
++    done
++    [ -n "$cid" ] || return 1
++    printf '%s\n' "$cid" | tr 'A-F' 'a-f'
++}
++
++attempt=0
++while :; do
++    if cid=$(read_emmc_cid); then
++        digest=$(printf 'r69max-wifi-v1:%s' "$cid" | sha256sum)
++        mac=$(printf '%.12s\n' "$digest" | awk '{
++            # Set the local bit and clear the multicast bit.
++            split("26ae", low, "")
++            n = index("0123456789abcdef", substr($0, 2, 1)) - 1
++            printf "%s%s", substr($0, 1, 1), low[int(n / 4) + 1]
++            for (i = 3; i <= 11; i += 2) printf ":%s", substr($0, i, 2)
++        }')
++        exec modprobe aic8800_fdrv "board_mac=$mac"
++    else
++        result=$?
++    fi
++    [ "$result" = 1 ] && [ "$attempt" -lt 10 ] || break
++    attempt=$((attempt + 1))
++    sleep 1
++done
++
++# A board with a valid firmware MAC can still use Wi-Fi without an eMMC CID.
++echo "AIC8800: no usable unique eMMC CID for fallback Wi-Fi MAC" >&2
++exec modprobe aic8800_fdrv
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69-load.service b/buildroot-external/package/aic8800-r69/aic8800-r69-load.service
+new file mode 100644
+index 000000000..cb3472402
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69-load.service
+@@ -0,0 +1,12 @@
++[Unit]
++Description=Load R69MAX Wi-Fi with a stable board MAC fallback
++After=systemd-modules-load.service
++Before=NetworkManager.service
++
++[Service]
++Type=oneshot
++ExecStart=/usr/libexec/aic8800-r69-load
++RemainAfterExit=yes
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69.conf b/buildroot-external/package/aic8800-r69/aic8800-r69.conf
+new file mode 100644
+index 000000000..cf24d79ee
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69.conf
+@@ -0,0 +1,2 @@
++# The R69MAX loader passes the per-device fallback before the first probe.
++blacklist aic8800_fdrv
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69.mk b/buildroot-external/package/aic8800-r69/aic8800-r69.mk
+index f2f8d4629..0b880a1c8 100644
+--- a/buildroot-external/package/aic8800-r69/aic8800-r69.mk
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69.mk
+@@ -5,8 +5,12 @@ AIC8800_R69_MODULE_MAKE_OPTS = CONFIG_AIC8800_BTLPM_SUPPORT=n CONFIG_RESV_MEM_SU
+ define AIC8800_R69_INSTALL_TARGET_CMDS
+ 	$(INSTALL) -d $(TARGET_DIR)/lib/firmware/aic
+ 	$(INSTALL) -m 0644 $(@D)/fw/aic8800D80/* $(TARGET_DIR)/lib/firmware/aic/
+-	$(INSTALL) -d $(TARGET_DIR)/usr/lib/modules-load.d
+-	printf '%s\n' aic8800_bsp aic8800_fdrv > $(TARGET_DIR)/usr/lib/modules-load.d/aic8800-r69.conf
++	$(RM) $(TARGET_DIR)/usr/lib/modules-load.d/aic8800-r69.conf
++	$(INSTALL) -D -m 0644 $(AIC8800_R69_PKGDIR)/aic8800-r69.conf $(TARGET_DIR)/usr/lib/modprobe.d/aic8800-r69.conf
++	$(INSTALL) -D -m 0755 $(AIC8800_R69_PKGDIR)/aic8800-r69-load $(TARGET_DIR)/usr/libexec/aic8800-r69-load
++	$(INSTALL) -D -m 0644 $(AIC8800_R69_PKGDIR)/aic8800-r69-load.service $(TARGET_DIR)/usr/lib/systemd/system/aic8800-r69-load.service
++	$(INSTALL) -d $(TARGET_DIR)/usr/lib/systemd/system/multi-user.target.wants
++	ln -sf ../aic8800-r69-load.service $(TARGET_DIR)/usr/lib/systemd/system/multi-user.target.wants/aic8800-r69-load.service
+ endef
+ 
+ $(eval $(kernel-module))
+diff --git a/buildroot-external/rootfs-overlay/usr/libexec/haos-expand b/buildroot-external/rootfs-overlay/usr/libexec/haos-expand
+index 665ac65dd..d38f920ea 100755
+--- a/buildroot-external/rootfs-overlay/usr/libexec/haos-expand
++++ b/buildroot-external/rootfs-overlay/usr/libexec/haos-expand
+@@ -4,7 +4,11 @@
+ # ==============================================================================
+ set -e
+ 
+-DEVICE_CHILD="$(findfs LABEL="hassos-data")"
++if [ -b /dev/disk/by-label/hassos-data ]; then
++    DEVICE_CHILD="$(readlink -f /dev/disk/by-label/hassos-data)"
++else
++    DEVICE_CHILD="$(findfs LABEL="hassos-data")"
++fi
+ DEVICE_CHILD_NAME="$(basename "${DEVICE_CHILD}")"
+ DEVICE_ROOT_NAME="$(lsblk -no pkname "${DEVICE_CHILD}")"
+ DEVICE_ROOT="/dev/${DEVICE_ROOT_NAME}"
+-- 
+2.25.1
+

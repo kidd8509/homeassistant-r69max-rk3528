@@ -1,0 +1,406 @@
+From a99c31911eca7463fca0c8eb79ea21b1965b3934 Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Mon, 9 Nov 2026 21:43:48 +0800
+Subject: [PATCH 01/10] draft of rk3528-r69max config
+
+---
+ .../dts/rockchip/rk3528-r69max.dts            |  80 +++++++++
+ .../board/rockchip/rk3528_r69max/genimage.cfg |   8 +
+ .../board/rockchip/rk3528_r69max/haos-hook.sh |  22 +++
+ .../rockchip/rk3528_r69max/image-spl-spl.cfg  |  18 ++
+ .../rockchip/rk3528_r69max/loader.sha256      |   2 +
+ .../board/rockchip/rk3528_r69max/meta         |  12 ++
+ .../rk3528_r69max/partition-spl-spl.cfg       |   7 +
+ .../rockchip/rk3528_r69max/uboot-boot.ush     |  11 ++
+ .../configs/rk3528_r69max_defconfig           | 163 ++++++++++++++++++
+ 9 files changed, 323 insertions(+)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/image-spl-spl.cfg
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/loader.sha256
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/meta
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/partition-spl-spl.cfg
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+ create mode 100644 buildroot-external/configs/rk3528_r69max_defconfig
+
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+new file mode 100644
+index 000000000..2068afbcc
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/pinctrl/rockchip.h>
++#include "rk3528.dtsi"
++
++/ {
++	model = "Rockchip RK3528 R69MAX Board";
++	compatible = "rockchip,rk3528-r69max", "rockchip,rk3528";
++
++	aliases {
++		ethernet0 = &gmac0;
++		mmc0 = &sdmmc;
++		serial0 = &uart0;
++	};
++
++	chosen {
++		stdout-path = "serial0:1500000n8";
++	};
++
++	vcc5v0_sys: regulator-5v0 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc5v0_sys";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		regulator-always-on;
++	};
++
++	vcc_3v3_s3: regulator-3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_3v3_s3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++		vin-supply = <&vcc5v0_sys>;
++	};
++
++	vcc_sd: regulator-sd {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_sd";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-boot-on;
++		gpio = <&gpio4 RK_PA1 GPIO_ACTIVE_LOW>;
++		vin-supply = <&vcc_3v3_s3>;
++	};
++
++	vccio_sd: regulator-sd-io {
++		compatible = "regulator-gpio";
++		regulator-name = "vccio_sd";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <3300000>;
++		gpios = <&gpio4 RK_PB6 GPIO_ACTIVE_HIGH>;
++		gpios-states = <1>;
++		states = <1800000 0>, <3300000 1>;
++		vin-supply = <&vcc5v0_sys>;
++	};
++};
++
++&gmac0 {
++	status = "okay";
++};
++
++&sdmmc {
++	bus-width = <4>;
++	cap-sd-highspeed;
++	disable-wp;
++	max-frequency = <50000000>;
++	no-1-8-v;
++	vmmc-supply = <&vcc_sd>;
++	vqmmc-supply = <&vccio_sd>;
++	status = "okay";
++};
++
++&uart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart0m0_xfer>;
++	status = "okay";
++};
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg b/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
+new file mode 100644
+index 000000000..dd08069d0
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/genimage.cfg
+@@ -0,0 +1,8 @@
++include("images-os.cfg")
++
++# Slot A bring-up image. Enable update bundles after A/B selection is implemented.
++image "${IMAGE_NAME}.img" {
++	include("hdimage-${PARTITION_TABLE_TYPE}.cfg")
++	include("partition-spl-${BOOT_SPL_TYPE}.cfg")
++	include("partitions-os-${PARTITION_TABLE_TYPE}.cfg")
++}
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+new file mode 100644
+index 000000000..118a6bb5a
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/haos-hook.sh
+@@ -0,0 +1,22 @@
++#!/bin/bash
++
++function haos_pre_image() {
++    local boot_data loader_dir
++    boot_data="$(path_boot_dir)"
++    loader_dir="${RK3528_R69MAX_LOADER_DIR:-/cache/rk3528_r69max/loader}"
++
++    # Require the captured, verified loader pair for this development target.
++    if ! (cd "${loader_dir}" && sha256sum --check "${BOARD_DIR}/loader.sha256"); then
++        echo "Expected verified R69MAX loader files in ${loader_dir}" >&2
++        return 1
++    fi
++    cp "${loader_dir}/idbloader.img" "${loader_dir}/u-boot.itb" "${BINARIES_DIR}/"
++
++    # The captured U-Boot is used for slot A bring-up with a raw kernel on FAT.
++    cp "${BINARIES_DIR}/boot.scr" "${BINARIES_DIR}/rk3528-r69max.dtb" \
++       "${BINARIES_DIR}/Image" "${boot_data}/"
++}
++
++function haos_post_image() {
++    convert_disk_image_xz
++}
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/image-spl-spl.cfg b/buildroot-external/board/rockchip/rk3528_r69max/image-spl-spl.cfg
+new file mode 100644
+index 000000000..62896d2e9
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/image-spl-spl.cfg
+@@ -0,0 +1,18 @@
++image spl.img {
++	size = ${BOOT_SPL_SIZE}
++
++	hdimage {
++		partition-table-type = "none"
++		fill = "yes"
++	}
++
++	partition idbloader {
++		offset = 32K
++		image = "idbloader.img"
++	}
++
++	partition uboot {
++		offset = 8M
++		image = "u-boot.itb"
++	}
++}
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/loader.sha256 b/buildroot-external/board/rockchip/rk3528_r69max/loader.sha256
+new file mode 100644
+index 000000000..df4cbd9e0
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/loader.sha256
+@@ -0,0 +1,2 @@
++adf1ee615c11a1d4922fcf843e7f58e9384ac1eae692d5cec67f0bf4f1950e26  idbloader.img
++39072f4e1042e3d99715db3b08b56a67356325c9a1f5b750ea0d1f0488461f85  u-boot.itb
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/meta b/buildroot-external/board/rockchip/rk3528_r69max/meta
+new file mode 100644
+index 000000000..4591afcf5
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/meta
+@@ -0,0 +1,12 @@
++BOARD_ID=rk3528-r69max
++BOARD_NAME="R69MAX (RK3528)"
++CHASSIS=embedded
++BOOTLOADER=uboot
++KERNEL_FILE=Image
++PARTITION_TABLE_TYPE=hybrid
++BOOT_SIZE=64M
++BOOT_SPL=true
++BOOT_SPL_SIZE=16M
++BOOT_ENV_SIZE=0x8000
++SUPERVISOR_MACHINE=qemuarm-64
++SUPERVISOR_ARCH=aarch64
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/partition-spl-spl.cfg b/buildroot-external/board/rockchip/rk3528_r69max/partition-spl-spl.cfg
+new file mode 100644
+index 000000000..fcc6beff5
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/partition-spl-spl.cfg
+@@ -0,0 +1,7 @@
++partition spl {
++	size = ${BOOT_SPL_SIZE}
++	image = "spl.img"
++	in-partition-table = "no"
++	offset = 0
++	holes = {"(0; 17k)"}
++}
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+new file mode 100644
+index 000000000..abbc43bf3
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/uboot-boot.ush
+@@ -0,0 +1,11 @@
++# Distro boot supplies the device from which it loaded this script.
++# Read both partition identifiers from that device's GPT.
++if test "${devtype}" = "mmc"; then
++    if part number mmc ${devnum} hassos-boot boot_part && part number mmc ${devnum} hassos-system0 root_part && part uuid mmc ${devnum}:${root_part} root_uuid; then
++        if fatload mmc ${devnum}:${boot_part} ${kernel_addr_r} Image && fatload mmc ${devnum}:${boot_part} ${fdt_addr_r} rk3528-r69max.dtb; then
++            setenv bootargs "root=PARTUUID=${root_uuid} rootfstype=erofs ro rootwait rauc.slot=A console=ttyS0,1500000 earlycon=uart8250,mmio32,0xff9f0000 zram.enabled=1 zram.num_devices=3"
++            booti ${kernel_addr_r} - ${fdt_addr_r}
++        fi
++    fi
++fi
++echo "R69MAX slot A boot failed"
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+new file mode 100644
+index 000000000..010105faa
+--- /dev/null
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -0,0 +1,163 @@
++BR2_aarch64=y
++BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_12=y
++BR2_TOOLCHAIN_BUILDROOT_CXX=y
++BR2_DL_DIR="/cache/dl"
++BR2_CCACHE=y
++BR2_CCACHE_DIR="/cache/cc"
++BR2_ENABLE_LTO=y
++BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_HAOS_PATH)/patches"
++BR2_SSP_REGULAR=y
++BR2_TARGET_GENERIC_HOSTNAME="homeassistant"
++BR2_TARGET_GENERIC_ISSUE="Welcome to Home Assistant"
++BR2_INIT_SYSTEMD=y
++# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
++BR2_TARGET_LOCALTIME=""
++BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_HAOS_PATH)/rootfs-overlay"
++BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-build.sh"
++BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_HAOS_PATH)/scripts/post-image.sh"
++BR2_ROOTFS_POST_SCRIPT_ARGS="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/haos-hook.sh"
++BR2_LINUX_KERNEL=y
++BR2_LINUX_KERNEL_CUSTOM_VERSION=y
++BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.60"
++BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
++BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/kernel-arm64-rockchip.config"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/haos.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/docker.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support-wireless.config"
++BR2_LINUX_KERNEL_LZ4=y
++BR2_LINUX_KERNEL_DTS_SUPPORT=y
++BR2_LINUX_KERNEL_CUSTOM_DTS_DIR="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/dts"
++BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
++BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL=y
++BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
++BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL_HAOS_PATH)/busybox.config"
++BR2_PACKAGE_BUSYBOX_INDIVIDUAL_BINARIES=y
++BR2_PACKAGE_V4L2LOOPBACK=y
++BR2_PACKAGE_PIGZ=y
++BR2_PACKAGE_JQ=y
++BR2_PACKAGE_CIFS_UTILS=y
++BR2_PACKAGE_DOSFSTOOLS=y
++BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y
++BR2_PACKAGE_E2FSPROGS_E2IMAGE=y
++BR2_PACKAGE_MTD=y
++# BR2_PACKAGE_MTD_MTD_DEBUG is not set
++# BR2_PACKAGE_MTD_NANDDUMP is not set
++# BR2_PACKAGE_MTD_NANDTEST is not set
++# BR2_PACKAGE_MTD_NANDWRITE is not set
++BR2_PACKAGE_NFS_UTILS=y
++# BR2_PACKAGE_NFS_UTILS_RPC_NFSD is not set
++BR2_PACKAGE_LINUX_FIRMWARE=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7920_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7921_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7922_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7925_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_QUALCOMM_6174A_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_AR3012_USB=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_87XX_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_88XX_BT=y
++BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_6003=y
++BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_6004=y
++BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_7010=y
++BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_9170=y
++BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_9271=y
++BR2_PACKAGE_LINUX_FIRMWARE_BRCM_BCM43XX=y
++BR2_PACKAGE_LINUX_FIRMWARE_BRCM_BCM43XXX=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_SD8787=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_SD8797=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_USB8797=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_USB8801=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_SD8887=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_SD8897=y
++BR2_PACKAGE_LINUX_FIRMWARE_MWIFIEX_USB8897=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7601U=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7610E=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT76X2E=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7920=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7921=y
++BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7922=y
++BR2_PACKAGE_LINUX_FIRMWARE_RALINK_RT73=y
++BR2_PACKAGE_LINUX_FIRMWARE_RALINK_RT2XX=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_81XX=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_87XX=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_RTW88=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_RTW89=y
++BR2_PACKAGE_LINUX_FIRMWARE_RTL_815X=y
++BR2_PACKAGE_LINUX_FIRMWARE_USB_SERIAL_TI=y
++BR2_PACKAGE_DBUS_BROKER=y
++BR2_PACKAGE_GPTFDISK=y
++BR2_PACKAGE_GPTFDISK_SGDISK=y
++# BR2_PACKAGE_LVM2_STANDARD_INSTALL is not set
++BR2_PACKAGE_RTL8821CU=y
++BR2_PACKAGE_USB_MODESWITCH_DATA=y
++BR2_PACKAGE_USBIP=y
++BR2_PACKAGE_CA_CERTIFICATES=y
++BR2_PACKAGE_LIBCURL_CURL=y
++BR2_PACKAGE_LIBDNET=y
++BR2_PACKAGE_LIBCGROUP=y
++BR2_PACKAGE_LIBCGROUP_TOOLS=y
++BR2_PACKAGE_BLUEZ5_UTILS=y
++BR2_PACKAGE_BLUEZ5_UTILS_CLIENT=y
++BR2_PACKAGE_BLUEZ5_UTILS_TOOLS=y
++BR2_PACKAGE_BLUEZ5_UTILS_DEPRECATED=y
++BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_AUDIO=y
++BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
++BR2_PACKAGE_DHCP=y
++BR2_PACKAGE_DHCP_CLIENT=y
++BR2_PACKAGE_DROPBEAR=y
++BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS=y
++# BR2_PACKAGE_IFUPDOWN_SCRIPTS is not set
++BR2_PACKAGE_IPROUTE2=y
++BR2_PACKAGE_IPTABLES_NFTABLES=y
++BR2_PACKAGE_IPTABLES_NFTABLES_DEFAULT=y
++BR2_PACKAGE_NETWORK_MANAGER=y
++BR2_PACKAGE_NETWORK_MANAGER_CLI=y
++BR2_PACKAGE_RPCBIND=y
++BR2_PACKAGE_WIRELESS_REGDB=y
++BR2_PACKAGE_WPA_SUPPLICANT=y
++BR2_PACKAGE_WPA_SUPPLICANT_WEXT=y
++BR2_PACKAGE_WPA_SUPPLICANT_AP_SUPPORT=y
++BR2_PACKAGE_WPA_SUPPLICANT_WPA3=y
++BR2_PACKAGE_WPA_SUPPLICANT_DBUS=y
++BR2_PACKAGE_WPA_SUPPLICANT_DBUS_INTROSPECTION=y
++BR2_PACKAGE_APPARMOR=y
++BR2_PACKAGE_APPARMOR_PROFILES=y
++BR2_PACKAGE_TINI=y
++BR2_PACKAGE_AUDIT=y
++BR2_PACKAGE_DOCKER_CLI=y
++BR2_PACKAGE_DOCKER_ENGINE=y
++BR2_PACKAGE_PROCPS_NG=y
++BR2_PACKAGE_RAUC=y
++BR2_PACKAGE_RAUC_DBUS=y
++BR2_PACKAGE_RAUC_NETWORK=y
++BR2_PACKAGE_SYSTEMD_JOURNAL_REMOTE=y
++BR2_PACKAGE_SYSTEMD_COREDUMP=y
++# BR2_PACKAGE_SYSTEMD_HWDB is not set
++BR2_PACKAGE_SYSTEMD_LOCALED=y
++BR2_PACKAGE_SYSTEMD_LOGIND=y
++# BR2_PACKAGE_SYSTEMD_NETWORKD is not set
++BR2_PACKAGE_SYSTEMD_RANDOMSEED=y
++BR2_PACKAGE_UTIL_LINUX_LOGIN=y
++BR2_PACKAGE_UTIL_LINUX_NOLOGIN=y
++BR2_PACKAGE_UTIL_LINUX_PARTX=y
++BR2_PACKAGE_UTIL_LINUX_ZRAMCTL=y
++BR2_TARGET_ROOTFS_EROFS=y
++BR2_TARGET_ROOTFS_EROFS_LZ4HC_LEVEL=12
++BR2_TARGET_ROOTFS_EROFS_FRAGMENTS=y
++BR2_TARGET_ROOTFS_EROFS_ZTAILPACKING=y
++BR2_TARGET_ROOTFS_EROFS_PCLUSTERSIZE=262144
++# BR2_TARGET_ROOTFS_TAR is not set
++BR2_PACKAGE_HOST_DOSFSTOOLS=y
++BR2_PACKAGE_HOST_E2FSPROGS=y
++BR2_PACKAGE_HOST_GENIMAGE=y
++BR2_PACKAGE_HOST_GPTFDISK=y
++BR2_PACKAGE_HOST_MTOOLS=y
++BR2_PACKAGE_HOST_RAUC=y
++BR2_PACKAGE_HOST_UBOOT_TOOLS=y
++BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT=y
++BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT_SOURCE="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/uboot-boot.ush"
++BR2_PACKAGE_HASSIO=y
++BR2_PACKAGE_HASSIO_ARCH="aarch64"
++BR2_PACKAGE_HASSIO_MACHINE="qemuarm-64"
++BR2_PACKAGE_OS_AGENT=y
++BR2_PACKAGE_OS_AGENT_BOARD="R69MAX"
++BR2_PACKAGE_RTL88X2BU=y
++BR2_PACKAGE_HOST_TEMPIO=y
++BR2_PACKAGE_UDISKS2=y
+-- 
+2.25.1
+

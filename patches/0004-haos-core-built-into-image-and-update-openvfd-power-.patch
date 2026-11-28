@@ -1,0 +1,174 @@
+From 7e530b55015a84d046cdde0222e3d2489c77514c Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Mon, 16 Nov 2026 09:30:11 +0800
+Subject: [PATCH 04/10] haos core built into image and update openvfd power
+ icon as well
+
+---
+ .../dts/rockchip/rk3528-r69max.dts            |  6 ++++-
+ .../configs/rk3528_r69max_defconfig           |  2 ++
+ buildroot-external/package/hassio/Config.in   | 12 +++++++++
+ .../package/hassio/create-data-partition.sh   | 25 ++++++++++++++++++-
+ buildroot-external/package/hassio/hassio.mk   | 10 +++++---
+ .../package/openvfd-r69/openvfd-icons         |  2 ++
+ 6 files changed, 52 insertions(+), 5 deletions(-)
+
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+index 7f4124512..d58b345ee 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
++++ b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+@@ -52,6 +52,9 @@
+ 
+ 		simple-audio-card,cpu {
+ 			sound-dai = <&sai3>;
++			/* Match the HDMI transmitter's 64 BCLK cycles per frame. */
++			dai-tdm-slot-num = <2>;
++			dai-tdm-slot-width = <32>;
+ 		};
+ 
+ 		simple-audio-card,codec {
+@@ -71,7 +74,8 @@
+ 		openvfd_gpio_clk = <&gpio4 RK_PB1 GPIO_ACTIVE_HIGH>;
+ 		openvfd_gpio_dat = <&gpio4 RK_PB0 GPIO_ACTIVE_HIGH>;
+ 		openvfd_chars = [00 04 03 02 01];
+-		openvfd_dot_bits = [00 01 02 03 04 05 06];
++		/* The LAN icon is wired to segment 3. */
++		openvfd_dot_bits = [00 01 02 05 04 03 06];
+ 		openvfd_display_type = <0x06000000>;
+ 	};
+ 
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+index 3a9979552..89d521a65 100644
+--- a/buildroot-external/configs/rk3528_r69max_defconfig
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -156,6 +156,8 @@ BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT_SOURCE="$(BR2_EXTERNAL_HAOS_PATH)/board
+ BR2_PACKAGE_HASSIO=y
+ BR2_PACKAGE_HASSIO_ARCH="aarch64"
+ BR2_PACKAGE_HASSIO_MACHINE="qemuarm-64"
++BR2_PACKAGE_HASSIO_PREINSTALL_CORE_VERSION="2026.11.1"
++BR2_PACKAGE_HASSIO_PREINSTALL_OFFICIAL_APPS=y
+ BR2_PACKAGE_OS_AGENT=y
+ BR2_PACKAGE_OS_AGENT_BOARD="R69MAX"
+ BR2_PACKAGE_RTL88X2BU=y
+diff --git a/buildroot-external/package/hassio/Config.in b/buildroot-external/package/hassio/Config.in
+index 7f802015e..c26c1b803 100644
+--- a/buildroot-external/package/hassio/Config.in
++++ b/buildroot-external/package/hassio/Config.in
+@@ -18,6 +18,18 @@ config BR2_PACKAGE_HASSIO_MACHINE
+ 	help
+ 	  Machine to pull containers for (used for landing page).
+ 
++config BR2_PACKAGE_HASSIO_PREINSTALL_CORE_VERSION
++	string "Preinstalled Home Assistant Core version"
++	help
++	  Pin the full Core container in the initial data partition.
++	  Leave empty to ship the landing page.
++
++config BR2_PACKAGE_HASSIO_PREINSTALL_OFFICIAL_APPS
++	bool "Preload official Home Assistant app store catalog"
++	help
++	  Seed the Supervisor data partition with a shallow checkout of the
++	  official apps repository so first boot can index it locally.
++
+ choice
+ 	prompt "Default Channel"
+ 	default BR2_PACKAGE_HASSIO_CHANNEL_STABLE
+diff --git a/buildroot-external/package/hassio/create-data-partition.sh b/buildroot-external/package/hassio/create-data-partition.sh
+index 14a650438..9f0743d70 100755
+--- a/buildroot-external/package/hassio/create-data-partition.sh
++++ b/buildroot-external/package/hassio/create-data-partition.sh
+@@ -5,15 +5,33 @@ build_dir=$1
+ dst_dir=$2
+ channel=$3
+ docker_version=$4
++data_size=${5:-1280M}
++preinstall_official_apps=${6:-}
+ 
+ data_img="${dst_dir}/data.ext4"
+ data_dir="${build_dir}/data"
+ 
+ APPARMOR_URL="https://version.home-assistant.io/apparmor_${channel}.txt"
+ 
++if [ "${preinstall_official_apps}" = y ]; then
++    official_apps_dir="${build_dir}/official-apps"
++    for attempt in 1 2 3; do
++        rm -rf "${official_apps_dir}"
++        if git -c http.version=HTTP/1.1 clone --depth=1 --recurse-submodules \
++            --shallow-submodules https://github.com/home-assistant/apps \
++            "${official_apps_dir}"; then
++            break
++        fi
++        [ "${attempt}" -lt 3 ] || exit 1
++        sleep 5
++    done
++    git -C "${official_apps_dir}" rev-parse HEAD
++    test -f "${official_apps_dir}/ssh/config.yaml"
++fi
++
+ # Make image
+ rm -f "${data_img}"
+-truncate --size="1280M" "${data_img}"
++truncate --size="${data_size}" "${data_img}"
+ mkfs.ext4 -L "hassos-data" -E lazy_itable_init=0,lazy_journal_init=0 "${data_img}"
+ 
+ # Mount / init file structs
+@@ -52,6 +70,11 @@ curl -fsL -o "${data_dir}/supervisor/apparmor/hassio-supervisor" "${APPARMOR_URL
+ jq -n --arg channel "${channel}" '{"channel": \$channel}' > "${data_dir}/supervisor/updater.json"
+ EOF
+ 
++if [ "${preinstall_official_apps}" = y ]; then
++    sudo install -d "${data_dir}/supervisor/apps"
++    sudo cp -a --no-preserve=ownership "${official_apps_dir}" "${data_dir}/supervisor/apps/core"
++fi
++
+ # Tear down docker and unmount the data partition before shrinking
+ docker rm -f "${container}" > /dev/null
+ sudo umount "${data_dir}"
+diff --git a/buildroot-external/package/hassio/hassio.mk b/buildroot-external/package/hassio/hassio.mk
+index 4f73167e0..c9fef5b13 100644
+--- a/buildroot-external/package/hassio/hassio.mk
++++ b/buildroot-external/package/hassio/hassio.mk
+@@ -20,12 +20,16 @@ endif
+ 
+ HASSIO_CONTAINER_IMAGES_ARCH = supervisor dns audio cli multicast observer core
+ 
++HASSIO_PREINSTALL_CORE_VERSION = $(or $(call qstrip,$(BR2_PACKAGE_HASSIO_PREINSTALL_CORE_VERSION)),landingpage)
++HASSIO_DATA_IMAGE_SIZE = $(if $(filter landingpage,$(HASSIO_PREINSTALL_CORE_VERSION)),1280M,3072M)
++
+ define HASSIO_CONFIGURE_CMDS
+-	# Deploy only landing page for "core" by setting version to "landingpage"
+-	curl -s $(HASSIO_VERSION_URL)$(HASSIO_VERSION_CHANNEL)".json" | jq '.core = "landingpage"' > $(@D)/version.json
++	curl -fsSL $(HASSIO_VERSION_URL)$(HASSIO_VERSION_CHANNEL)".json" -o $(@D)/channel.json
++	jq -e --arg core "$(HASSIO_PREINSTALL_CORE_VERSION)" '.core = $$core' $(@D)/channel.json > $(@D)/version.json
+ endef
+ 
+ define HASSIO_BUILD_CMDS
++	$(Q)rm -rf $(@D)/images
+ 	$(Q)mkdir -p $(@D)/images
+ 	$(Q)mkdir -p $(HASSIO_DL_DIR)
+ 	$(foreach image,$(HASSIO_CONTAINER_IMAGES_ARCH),\
+@@ -37,7 +41,7 @@ endef
+ HASSIO_INSTALL_IMAGES = YES
+ 
+ define HASSIO_INSTALL_IMAGES_CMDS
+-	$(BR2_EXTERNAL_HAOS_PATH)/package/hassio/create-data-partition.sh "$(@D)" "$(BINARIES_DIR)" "$(HASSIO_VERSION_CHANNEL)" "$(DOCKER_ENGINE_VERSION)"
++	$(BR2_EXTERNAL_HAOS_PATH)/package/hassio/create-data-partition.sh "$(@D)" "$(BINARIES_DIR)" "$(HASSIO_VERSION_CHANNEL)" "$(DOCKER_ENGINE_VERSION)" "$(HASSIO_DATA_IMAGE_SIZE)" "$(BR2_PACKAGE_HASSIO_PREINSTALL_OFFICIAL_APPS)"
+ endef
+ 
+ $(eval $(generic-package))
+diff --git a/buildroot-external/package/openvfd-r69/openvfd-icons b/buildroot-external/package/openvfd-r69/openvfd-icons
+index adf3db0dc..012d8b232 100644
+--- a/buildroot-external/package/openvfd-r69/openvfd-icons
++++ b/buildroot-external/package/openvfd-r69/openvfd-icons
+@@ -18,6 +18,8 @@ update_icon() {
+ }
+ 
+ while :; do
++    # Keep the panel power segment lit after a display reset.
++    update_icon play 1
+     eth=$(cat /sys/class/net/end0/carrier 2>/dev/null || true)
+     update_icon eth "$eth"
+     wifi=0
+-- 
+2.25.1
+

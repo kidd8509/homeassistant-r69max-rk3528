@@ -1,0 +1,3111 @@
+From 8a66a66356b9dbd7f4d86ecc5578f227133c7b7f Mon Sep 17 00:00:00 2001
+From: wang.wang <jasonstoep0319@gmail.com>
+Date: Sun, 15 Nov 2026 15:11:36 +0800
+Subject: [PATCH 03/10] update 202601115 to make usb3.0 working well
+
+---
+ build-r69-rk3528.sh                           |    4 +-
+ buildroot-external/Config.in                  |    4 +
+ .../dts/rockchip/rk3528-r69max-display.dtsi   |  120 ++
+ .../dts/rockchip/rk3528-r69max.dts            |  143 ++-
+ .../rk3528_r69max/kernel-peripherals.config   |    3 +
+ .../patches/linux/0005-rk3528-display.patch   | 1078 +++++++++++++++++
+ .../linux/0006-rk3528-analog-codec.patch      | 1016 ++++++++++++++++
+ .../configs/rk3528_r69max_defconfig           |    4 +-
+ .../aic8800-r69/0001-linux-6.18-api.patch     |  408 +++++++
+ .../0002-linux-6.18-wakeup-source.patch       |   28 +
+ .../package/aic8800-r69/Config.in             |    3 +
+ .../package/aic8800-r69/aic8800-r69.hash      |    1 +
+ .../package/aic8800-r69/aic8800-r69.mk        |   13 +
+ .../package/openvfd-r69/Config.in             |    3 +
+ .../package/openvfd-r69/openvfd-icons         |   32 +
+ .../package/openvfd-r69/openvfd-icons.service |   12 +
+ .../package/openvfd-r69/openvfd-r69.hash      |    2 +
+ .../package/openvfd-r69/openvfd-r69.mk        |   23 +
+ .../package/openvfd-r69/openvfd.service       |   11 +
+ 19 files changed, 2902 insertions(+), 6 deletions(-)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max-display.dtsi
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/kernel-peripherals.config
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0005-rk3528-display.patch
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0006-rk3528-analog-codec.patch
+ create mode 100644 buildroot-external/package/aic8800-r69/0001-linux-6.18-api.patch
+ create mode 100644 buildroot-external/package/aic8800-r69/0002-linux-6.18-wakeup-source.patch
+ create mode 100644 buildroot-external/package/aic8800-r69/Config.in
+ create mode 100644 buildroot-external/package/aic8800-r69/aic8800-r69.hash
+ create mode 100644 buildroot-external/package/aic8800-r69/aic8800-r69.mk
+ create mode 100644 buildroot-external/package/openvfd-r69/Config.in
+ create mode 100644 buildroot-external/package/openvfd-r69/openvfd-icons
+ create mode 100644 buildroot-external/package/openvfd-r69/openvfd-icons.service
+ create mode 100644 buildroot-external/package/openvfd-r69/openvfd-r69.hash
+ create mode 100644 buildroot-external/package/openvfd-r69/openvfd-r69.mk
+ create mode 100644 buildroot-external/package/openvfd-r69/openvfd.service
+
+diff --git a/build-r69-rk3528.sh b/build-r69-rk3528.sh
+index 3313e5ecf..fffedd56d 100755
+--- a/build-r69-rk3528.sh
++++ b/build-r69-rk3528.sh
+@@ -17,7 +17,9 @@ if (( $# == 0 )); then
+         fi
+         kernel_dir=output_rk3528_r69max/build/linux-6.18.60
+         patch_dir=buildroot-external/board/rockchip/rk3528_r69max/patches/linux
+-        if [[ -f "$kernel_dir/.stamp_patched" ]]; then
++        if [[ -f "$kernel_dir/.stamp_extracted" && ! -f "$kernel_dir/.stamp_patched" ]]; then
++            make O=output_rk3528_r69max linux-dirclean
++        elif [[ -f "$kernel_dir/.stamp_patched" ]]; then
+             for patch in "$patch_dir"/*.patch; do
+                 if [[ "$patch" -nt "$kernel_dir/.stamp_patched" ]]; then
+                     make O=output_rk3528_r69max linux-dirclean
+diff --git a/buildroot-external/Config.in b/buildroot-external/Config.in
+index 72bc1daae..5d1e385ae 100644
+--- a/buildroot-external/Config.in
++++ b/buildroot-external/Config.in
+@@ -19,3 +19,7 @@ source "$BR2_EXTERNAL_HAOS_PATH/package/tempio/Config.in.host"
+ source "$BR2_EXTERNAL_HAOS_PATH/package/udisks2/Config.in"
+ source "$BR2_EXTERNAL_HAOS_PATH/package/vcgencmd/Config.in"
+ source "$BR2_EXTERNAL_HAOS_PATH/package/xe-guest-utilities/Config.in"
++
++source "$BR2_EXTERNAL_HAOS_PATH/package/aic8800-r69/Config.in"
++
++source "$BR2_EXTERNAL_HAOS_PATH/package/openvfd-r69/Config.in"
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max-display.dtsi b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max-display.dtsi
+new file mode 100644
+index 000000000..de41c2a42
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max-display.dtsi
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/* Display definitions adapted from W132D commit d9bfd153f813. */
++#include <dt-bindings/soc/rockchip,vop2.h>
++
++&{/soc} {
++	sai2: sai@ffb90000 {
++		compatible = "rockchip,rk3528-sai", "rockchip,rk3576-sai";
++		reg = <0x0 0xffb90000 0x0 0x1000>;
++		interrupts = <GIC_SPI 127 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru MCLK_SAI_I2S2>, <&cru HCLK_SAI_I2S2>;
++		clock-names = "mclk", "hclk";
++		dmas = <&dmac 4>;
++		dma-names = "tx";
++		resets = <&cru SRST_M_SAI_I2S2>, <&cru SRST_H_SAI_I2S2>;
++		reset-names = "m", "h";
++		#sound-dai-cells = <0>;
++	};
++
++	acodec: acodec@ffe10000 {
++		compatible = "rockchip,rk3528-codec";
++		reg = <0x0 0xffe10000 0x0 0x1000>;
++		clocks = <&cru PCLK_ACODEC>, <&cru MCLK_ACODEC_TX>;
++		clock-names = "pclk", "mclk";
++		resets = <&cru SRST_P_ACODEC>;
++		reset-names = "acodec";
++		pa-ctl-gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
++		#sound-dai-cells = <0>;
++	};
++
++
++	vop: vop@ff840000 {
++		compatible = "rockchip,rk3528-vop";
++		reg = <0x0 0xff840000 0x0 0x3000>;
++		reg-names = "vop";
++		interrupts = <GIC_SPI 109 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru ACLK_VOP>, <&cru HCLK_VOP>, <&cru DCLK_VOP0>;
++		clock-names = "aclk", "hclk", "dclk_vp0";
++		assigned-clocks = <&cru DCLK_VOP0>;
++		assigned-clock-parents = <&hdmiphy>;
++		power-domains = <&power RK3528_PD_VO>;
++		status = "disabled";
++
++		vop_out: ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			vp0: port@0 {
++				reg = <0>;
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				vp0_out_hdmi: endpoint@ROCKCHIP_VOP2_EP_HDMI0 {
++					reg = <ROCKCHIP_VOP2_EP_HDMI0>;
++					remote-endpoint = <&hdmi_in_vp0>;
++				};
++			};
++		};
++	};
++
++	hdmi: hdmi@ff8d0000 {
++		compatible = "rockchip,rk3528-dw-hdmi";
++		reg = <0x0 0xff8d0000 0x0 0x20000>;
++		interrupts = <GIC_SPI 102 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_HDMI>, <&cru CLK_SFR_HDMI>, <&cru CLK_CEC_HDMI>;
++		clock-names = "iahb", "isfr", "cec";
++		phys = <&hdmiphy>;
++		phy-names = "hdmi";
++		power-domains = <&power RK3528_PD_VO>;
++		reg-io-width = <4>;
++		rockchip,grf = <&vo_grf>;
++		#sound-dai-cells = <0>;
++		status = "disabled";
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			hdmi_in: port@0 {
++				reg = <0>;
++
++				hdmi_in_vp0: endpoint {
++					remote-endpoint = <&vp0_out_hdmi>;
++				};
++			};
++
++			hdmi_out: port@1 {
++				reg = <1>;
++			};
++		};
++	};
++
++	hdmiphy: phy@ffe00000 {
++		compatible = "rockchip,rk3528-hdmi-phy";
++		reg = <0x0 0xffe00000 0x0 0x10000>;
++		interrupts = <GIC_SPI 101 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru PCLK_HDMIPHY>, <&xin24m>;
++		clock-names = "sysclk", "refoclk";
++		/* Must match the DCLK_VOP0 parent name in the clock driver. */
++		clock-output-names = "clk_hdmiphy_pixel_io";
++		#clock-cells = <0>;
++		#phy-cells = <0>;
++		power-domains = <&power RK3528_PD_VO>;
++		status = "disabled";
++	};
++
++	sai3: sai@ffb70000 {
++		compatible = "rockchip,rk3528-sai", "rockchip,rk3576-sai";
++		reg = <0x0 0xffb70000 0x0 0x1000>;
++		interrupts = <GIC_SPI 128 IRQ_TYPE_LEVEL_HIGH>;
++		clocks = <&cru MCLK_SAI_I2S3>, <&cru HCLK_SAI_I2S3>;
++		clock-names = "mclk", "hclk";
++		dmas = <&dmac 5>;
++		dma-names = "tx";
++		power-domains = <&power RK3528_PD_VO>;
++		resets = <&cru SRST_M_SAI_I2S3>, <&cru SRST_H_SAI_I2S3>;
++		reset-names = "m", "h";
++		#sound-dai-cells = <0>;
++		status = "disabled";
++	};
++};
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+index d2f60bd8b..7f4124512 100644
+--- a/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
++++ b/buildroot-external/board/rockchip/rk3528_r69max/dts/rockchip/rk3528-r69max.dts
+@@ -7,11 +7,74 @@
+ #include <dt-bindings/reset/rockchip,rk3528-cru.h>
+ #include <dt-bindings/pinctrl/rockchip.h>
+ #include "rk3528.dtsi"
++#include "rk3528-r69max-display.dtsi"
+ 
+ / {
+ 	model = "Rockchip RK3528 R69MAX Board";
+ 	compatible = "rockchip,rk3528-r69max", "rockchip,rk3528";
+ 
++	av-sound {
++		compatible = "simple-audio-card";
++		simple-audio-card,name = "R69MAX AV";
++		simple-audio-card,format = "i2s";
++		simple-audio-card,mclk-fs = <256>;
++
++		simple-audio-card,cpu {
++			sound-dai = <&sai2>;
++		};
++
++		simple-audio-card,codec {
++			sound-dai = <&acodec>;
++		};
++	};
++
++	display-subsystem {
++		compatible = "rockchip,display-subsystem";
++		ports = <&vop_out>;
++	};
++
++	hdmi-connector {
++		compatible = "hdmi-connector";
++		type = "a";
++
++		port {
++			hdmi_connector_in: endpoint {
++				remote-endpoint = <&hdmi_out_connector>;
++			};
++		};
++	};
++
++	hdmi-sound {
++		compatible = "simple-audio-card";
++		simple-audio-card,name = "R69MAX HDMI";
++		simple-audio-card,format = "i2s";
++		simple-audio-card,mclk-fs = <128>;
++
++		simple-audio-card,cpu {
++			sound-dai = <&sai3>;
++		};
++
++		simple-audio-card,codec {
++			sound-dai = <&hdmi>;
++		};
++	};
++
++	wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio1 RK_PA6 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <200>;
++	};
++
++	openvfd {
++		compatible = "open,vfd";
++		dev-name = "openvfd";
++		openvfd_gpio_clk = <&gpio4 RK_PB1 GPIO_ACTIVE_HIGH>;
++		openvfd_gpio_dat = <&gpio4 RK_PB0 GPIO_ACTIVE_HIGH>;
++		openvfd_chars = [00 04 03 02 01];
++		openvfd_dot_bits = [00 01 02 03 04 05 06];
++		openvfd_display_type = <0x06000000>;
++	};
++
+ 	aliases {
+ 		ethernet0 = &gmac0;
+ 		mmc0 = &sdmmc;
+@@ -39,6 +102,24 @@
+ 		vin-supply = <&vcc5v0_sys>;
+ 	};
+ 
++	vdd_1v8: regulator-1v8 {
++		compatible = "regulator-fixed";
++		regulator-name = "vdd_1v8_s3";
++		regulator-min-microvolt = <1800000>;
++		regulator-max-microvolt = <1800000>;
++		regulator-always-on;
++		vin-supply = <&vcc_3v3_s3>;
++	};
++
++	vdd_0v9: regulator-0v9 {
++		compatible = "regulator-fixed";
++		regulator-name = "vdd_0v9_s3";
++		regulator-min-microvolt = <900000>;
++		regulator-max-microvolt = <900000>;
++		regulator-always-on;
++		vin-supply = <&vcc_3v3_s3>;
++	};
++
+ 	vcc_sd: regulator-sd {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "vcc_sd";
+@@ -83,10 +164,11 @@
+ 		interrupts = <GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>;
+ 		power-domains = <&power RK3528_PD_VPU>;
+ 		resets = <&cru SRST_A_USB3OTG>;
+-		dr_mode = "otg";
+-		extcon = <&usb2phy>;
+-		phys = <&usb2phy_otg>, <&combphy PHY_TYPE_USB3>;
+-		phy-names = "usb2-phy", "usb3-phy";
++		/* Use the board's validated USB2 PHY path on this connector. */
++		dr_mode = "host";
++		maximum-speed = "high-speed";
++		phys = <&usb2phy_otg>;
++		phy-names = "usb2-phy";
+ 		phy_type = "utmi_wide";
+ 		snps,dis_enblslpm_quirk;
+ 		snps,dis_rxdet_inp3_quirk;
+@@ -187,3 +269,56 @@
+ 	pinctrl-0 = <&uart0m0_xfer>;
+ 	status = "okay";
+ };
++
++
++&hdmi {
++	hpd-gpios = <&gpio0 RK_PA2 GPIO_ACTIVE_HIGH>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&r69_hdmi_pins>;
++	avdd-0v9-supply = <&vdd_0v9>;
++	avdd-1v8-supply = <&vdd_1v8>;
++	ddc-i2c-scl-low-time-ns = <10000>;
++	ddc-i2c-scl-high-time-ns = <9625>;
++	status = "okay";
++};
++
++&hdmi_out {
++	hdmi_out_connector: endpoint {
++		remote-endpoint = <&hdmi_connector_in>;
++	};
++};
++
++&hdmiphy {
++	status = "okay";
++};
++
++&sai3 {
++	status = "okay";
++};
++
++&sdio0 {
++	bus-width = <4>;
++	cap-sdio-irq;
++	mmc-pwrseq = <&{/wifi-pwrseq}>;
++	non-removable;
++	no-mmc;
++	no-sd;
++	/* Start at the legacy SDIO rate while validating command integrity. */
++	max-frequency = <25000000>;
++	status = "okay";
++};
++
++&vop {
++	status = "okay";
++};
++
++
++&pinctrl {
++	hdmi {
++		r69_hdmi_pins: r69-hdmi-pins {
++			rockchip,pins = <0 RK_PA3 1 &pcfg_pull_none>,
++					<0 RK_PA4 1 &pcfg_pull_none>,
++					<0 RK_PA5 1 &pcfg_pull_none>;
++		};
++	};
++};
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/kernel-peripherals.config b/buildroot-external/board/rockchip/rk3528_r69max/kernel-peripherals.config
+new file mode 100644
+index 000000000..b8b7b1671
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/kernel-peripherals.config
+@@ -0,0 +1,3 @@
++CONFIG_SND_SOC_ROCKCHIP_SAI=m
++CONFIG_PWRSEQ_SIMPLE=y
++CONFIG_SND_SOC_R69MAX_CODEC=m
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0005-rk3528-display.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0005-rk3528-display.patch
+new file mode 100644
+index 000000000..44507d7d4
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0005-rk3528-display.patch
+@@ -0,0 +1,1078 @@
++From: W132D maintainers <tech@wenziwanka.com>
++Subject: [PATCH] display support for W132D
++
++Locally maintained for the native Linux stable tree.
++Original changes by wenziwanka <tech@wenziwanka.com>.
++
++Include common PC pixel clocks, the complete RK3528 PHY tuning table,
++explicit Esmart line-buffer allocation and clock error handling. Reject
++RGB modes beyond the sink TMDS limit or without required SCDC support.
++YCbCr 4:2:0 and deep-color negotiation remain unsupported.
++
++--- a/drivers/phy/rockchip/phy-rockchip-inno-hdmi.c
+++++ b/drivers/phy/rockchip/phy-rockchip-inno-hdmi.c
++@@ -420,6 +420,7 @@
++ 	{229500000, 286875000,  1,  191, 0, 2, 2,  1, 3, 2,  2, 0,      0x0},
++ 	{234000000, 234000000,  1,   39, 0, 0, 0,  1, 0, 1,  1, 0,      0x0},
++ 	{234000000, 292500000,  1,  195, 0, 2, 2,  1, 3, 2,  2, 0,      0x0},
+++	{234590000, 234590000,  1,   78, 0, 1, 1,  1, 0, 2,  2, 0, 0x3258bf},
++ 	{241500000, 241500000,  2,  161, 0, 1, 1,  1, 0, 2,  2, 0,      0x0},
++ 	{241500000, 301875000,  1,  201, 0, 2, 2,  1, 3, 2,  2, 0,      0x0},
++ 	{245250000, 245250000,  4,  327, 0, 1, 1,  1, 0, 2,  2, 0,      0x0},
++@@ -440,6 +441,7 @@
++ 	{296703000, 370878750,  1,  123, 0, 3, 1,  1, 3, 1,  1, 0, 0xa051eb},
++ 	{297000000, 297000000,  1,   99, 0, 1, 1,  1, 0, 2,  2, 0,      0x0},
++ 	{297000000, 371250000,  4,  495, 0, 3, 1,  1, 3, 1,  1, 0,      0x0},
+++	{304250000, 304250000,  3,  304, 0, 1, 1,  1, 0, 2,  2, 0, 0x400000},
++ 	{312250000, 312250000,  9,  468, 0, 0, 0,  1, 0, 1,  1, 0, 0x600000},
++ 	{312250000, 390312500,  1,  130, 0, 3, 1,  1, 3, 1,  1, 0, 0x1aaab0},
++ 	{317000000, 317000000,  3,  317, 0, 1, 1,  1, 0, 2,  2, 0,      0x0},
++@@ -456,8 +458,11 @@
++ 	{380500000, 475625000,  1,  158, 0, 3, 1,  1, 3, 1,  1, 0, 0x8aaab0},
++ 	{443250000, 443250000,  1,   73, 0, 2, 0,  1, 0, 1,  1, 0, 0xe00000},
++ 	{443250000, 554062500,  1,   92, 0, 2, 0,  1, 3, 0,  0, 1, 0x580000},
+++	{497750000, 497750000,  3,  248, 0, 2, 0,  1, 0, 1,  1, 0, 0xe00000},
++ 	{505250000, 505250000,  9,  757, 0, 2, 0,  1, 0, 1,  1, 0, 0xe00000},
+++	{533250000, 533250000,  1,   88, 0, 2, 0,  1, 0, 1,  1, 0, 0xe00000},
++ 	{552750000, 552750000,  3,  276, 0, 2, 0,  1, 0, 1,  1, 0, 0x600000},
+++	{586000000, 586000000,  3,  293, 0, 2, 0,  1, 0, 1,  1, 0,      0x0},
++ 	{593407000, 296703500,  3,  296, 0, 1, 1,  1, 0, 1,  1, 0, 0xb41893},
++ 	{593407000, 370879375,  4,  494, 0, 3, 1,  1, 3, 0,  0, 1, 0x817e4a},
++ 	{593407000, 593407000,  3,  296, 0, 2, 0,  1, 0, 1,  1, 0, 0xb41893},
++@@ -467,14 +472,25 @@
++ 	{ /* sentinel */ }
++ };
++ 
+++/*
+++ * The version field selects entries per PHY revision: bits 0-1 are the
+++ * RK3228/RK3328 revisions read from the efuse, RK3528 uses bit 3.
+++ */
+++#define INNO_HDMI_PHY_VERSION_RK3528		BIT(3)
+++
++ static const struct post_pll_config post_pll_cfg_table[] = {
++ 	{33750000,  1, 40, 8, 1},
++ 	{33750000,  1, 80, 8, 2},
+++	{33750000,  1, 10, 2, INNO_HDMI_PHY_VERSION_RK3528},
++ 	{74250000,  1, 40, 8, 1},
++ 	{74250000, 18, 80, 8, 2},
+++	{74250000,  1, 20, 4, INNO_HDMI_PHY_VERSION_RK3528},
++ 	{148500000, 2, 40, 4, 3},
+++	{148500000, 1, 10, 2, INNO_HDMI_PHY_VERSION_RK3528},
++ 	{297000000, 4, 40, 2, 3},
+++	{297000000, 2, 20, 2, INNO_HDMI_PHY_VERSION_RK3528},
++ 	{594000000, 8, 40, 1, 3},
+++	{594000000, 4, 20, 1, INNO_HDMI_PHY_VERSION_RK3528},
++ 	{ /* sentinel */ }
++ };
++ 
++@@ -516,6 +532,44 @@
++ 	}, { /* sentinel */ },
++ };
++ 
+++/*
+++ * RK3528 uses a different set of tuning registers:
+++ * bias-clk, bias-data, voltage-clk, voltage-data, pre-emphasis-data,
+++ * termination references, clock/data termination and reference control.
+++ * Values follow the RK3528 table in the Rockchip develop-6.1 driver.
+++ */
+++static const struct phy_config rk3528_phy_cfg[] = {
+++	{	165000000, {
+++			0x02, 0x04, 0x0f, 0x0f, 0x00, 0x76, 0x83, 0x0a, 0x0a,
+++			0x00,
+++		},
+++	}, {
+++		185625000, {
+++			0x02, 0x0b, 0x0f, 0x0f, 0x00, 0x76, 0x83, 0x0a, 0x33,
+++			0x00,
+++		},
+++	}, {
+++		340000000, {
+++			0x03, 0x04, 0x0c, 0x12, 0x00, 0x76, 0x83, 0x00, 0x0f,
+++			0x00,
+++		},
+++	}, {
+++		371250000, {
+++			0x02, 0x0b, 0x0d, 0x18, 0x00, 0x76, 0x83, 0x0a, 0x33,
+++			0x00,
+++		},
+++	}, {
+++		594000000, {
+++			0x02, 0x0b, 0x0d, 0x18, 0x00, 0x76, 0x83, 0x0a, 0x33,
+++			0x00,
+++		},
+++	}, {
+++		~0UL, {
+++			0x00, 0x00, 0x00, 0x00, 0x00,
+++		},
+++	}
+++};
+++
++ static inline struct inno_hdmi_phy *to_inno_hdmi_phy(struct clk_hw *hw)
++ {
++ 	return container_of(hw, struct inno_hdmi_phy, hw);
++@@ -633,19 +687,29 @@
++ 
++ 	dev_dbg(inno->dev, "Inno HDMI PHY Power On\n");
++ 
++-	inno->plat_data->clk_ops->set_rate(&inno->hw, inno->pixclock, 24000000);
+++	ret = inno->plat_data->clk_ops->set_rate(&inno->hw, inno->pixclock,
+++					      clk_get_rate(inno->refoclk));
+++	if (ret)
+++		goto err_power_off;
++ 
++ 	ret = clk_prepare_enable(inno->phyclk);
++ 	if (ret)
++-		return ret;
+++		goto err_power_off;
++ 
++ 	ret = inno->plat_data->ops->power_on(inno, cfg, phy_cfg);
++ 	if (ret) {
+++		if (inno->plat_data->ops->power_off)
+++			inno->plat_data->ops->power_off(inno);
++ 		clk_disable_unprepare(inno->phyclk);
++ 		return ret;
++ 	}
++ 
++ 	return 0;
+++
+++err_power_off:
+++	if (inno->plat_data->ops->power_off)
+++		inno->plat_data->ops->power_off(inno);
+++	return ret;
++ }
++ 
++ static int inno_hdmi_phy_power_off(struct phy *phy)
++@@ -995,6 +1059,44 @@
++ 	.set_rate = inno_hdmi_phy_rk3328_clk_set_rate,
++ };
++ 
+++static void inno_hdmi_phy_rk3528_power_off(struct inno_hdmi_phy *inno);
+++
+++static int inno_hdmi_phy_rk3528_clk_set_rate(struct clk_hw *hw,
+++					     unsigned long rate,
+++					     unsigned long parent_rate)
+++{
+++	struct inno_hdmi_phy *inno = to_inno_hdmi_phy(hw);
+++	int ret;
+++
+++	/*
+++	 * The pre-PLL only locks with the bandgap and the rxsense detection
+++	 * powered, which power_on() would otherwise do after the rate change.
+++	 */
+++	inno_update_bits(inno, 0xb0, RK3328_BANDGAP_ENABLE,
+++			 RK3328_BANDGAP_ENABLE);
+++	inno_write(inno, 0xcc, 0x0f);
+++
+++	/* A lost lock must not take the cached-rate shortcut. */
+++	if (!(inno_read(inno, 0xa9) & RK3328_PRE_PLL_LOCK_STATUS))
+++		inno->tmdsclock = 0;
+++
+++	ret = inno_hdmi_phy_rk3328_clk_set_rate(hw, rate, parent_rate);
+++	if (ret)
+++		inno_hdmi_phy_rk3528_power_off(inno);
+++
+++	return ret;
+++}
+++
+++/* Same pre-PLL as RK3328, just a different power-up sequence */
+++static const struct clk_ops inno_hdmi_phy_rk3528_clk_ops = {
+++	.prepare = inno_hdmi_phy_rk3328_clk_prepare,
+++	.unprepare = inno_hdmi_phy_rk3328_clk_unprepare,
+++	.is_prepared = inno_hdmi_phy_rk3328_clk_is_prepared,
+++	.recalc_rate = inno_hdmi_phy_rk3328_clk_recalc_rate,
+++	.round_rate = inno_hdmi_phy_rk3328_clk_round_rate,
+++	.set_rate = inno_hdmi_phy_rk3528_clk_set_rate,
+++};
+++
++ static int inno_hdmi_phy_clk_register(struct inno_hdmi_phy *inno)
++ {
++ 	struct device *dev = inno->dev;
++@@ -1276,6 +1378,136 @@
++ 	.power_off = inno_hdmi_phy_rk3328_power_off,
++ };
++ 
+++static void inno_hdmi_phy_rk3528_power_off(struct inno_hdmi_phy *inno)
+++{
+++	/* Also invalidate direct clock-provider failures, outside phy_power_on(). */
+++	inno->tmdsclock = 0;
+++
+++	/* Power off driver */
+++	inno_write(inno, 0xb2, 0);
+++	/* Power off serializer */
+++	inno_write(inno, 0xbe, 0);
+++	/* Power off post PLL */
+++	inno_update_bits(inno, 0xaa, RK3328_POST_PLL_POWER_DOWN,
+++			 RK3328_POST_PLL_POWER_DOWN);
+++	/* Power off rxsense detection circuit */
+++	inno_write(inno, 0xcc, 0);
+++	/* Power off band gap */
+++	inno_update_bits(inno, 0xb0, RK3328_BANDGAP_ENABLE, 0);
+++	/* Disable PHY IRQ */
+++	inno_write(inno, 0x05, 0);
+++	inno_write(inno, 0x07, 0);
+++}
+++
+++static int inno_hdmi_phy_rk3528_init(struct inno_hdmi_phy *inno)
+++{
+++	/*
+++	 * Use phy internal register control
+++	 * rxsense/poweron/pllpd/pdataen signal.
+++	 */
+++	inno_write(inno, 0x02, 0x81);
+++
+++	inno->chip_version = INNO_HDMI_PHY_VERSION_RK3528;
+++
+++	/* Start from a known state whatever the bootloader left behind */
+++	inno_hdmi_phy_rk3528_power_off(inno);
+++
+++	return 0;
+++}
+++
+++static int
+++inno_hdmi_phy_rk3528_power_on(struct inno_hdmi_phy *inno,
+++			      const struct post_pll_config *cfg,
+++			      const struct phy_config *phy_cfg)
+++{
+++	u64 temp;
+++	u32 v;
+++	int ret;
+++
+++	/* Configure post PLL */
+++	inno_write(inno, 0xab, cfg->prediv);
+++	if (cfg->postdiv == 1) {
+++		inno_write(inno, 0xad, 0x8);
+++		inno_write(inno, 0xaa, 0x2);
+++	} else {
+++		inno_write(inno, 0xad, (cfg->postdiv / 2) - 1);
+++		inno_write(inno, 0xaa, 0xe);
+++	}
+++	inno_write(inno, 0xac, cfg->fbdiv & 0xff);
+++	inno_update_bits(inno, 0xad, BIT(4), (cfg->fbdiv >> 8) & BIT(0) ? BIT(4) : 0);
+++
+++	/* Current bias for clock and data lanes */
+++	inno_write(inno, 0xbf, phy_cfg->regs[0] << 4 | phy_cfg->regs[1]);
+++	inno_write(inno, 0xc0, phy_cfg->regs[1] << 4 | phy_cfg->regs[1]);
+++
+++	/* Output voltage */
+++	inno_write(inno, 0xb5, phy_cfg->regs[2]);
+++	inno_write(inno, 0xb6, phy_cfg->regs[3]);
+++	inno_write(inno, 0xb7, phy_cfg->regs[3]);
+++	inno_write(inno, 0xb8, phy_cfg->regs[3]);
+++
+++	/* Pre-emphasis */
+++	inno_write(inno, 0xbb, phy_cfg->regs[4]);
+++	inno_write(inno, 0xbc, phy_cfg->regs[4]);
+++	inno_write(inno, 0xbd, phy_cfg->regs[4]);
+++
+++	/* Enable LDO */
+++	inno_write(inno, 0xb4, 0x7);
+++	/* Enable serializer */
+++	inno_write(inno, 0xbe, 0x70);
+++	/* Enable TMDS driver */
+++	inno_write(inno, 0xb2, 0x0f);
+++
+++	/* Wait for post PLL lock */
+++	ret = inno_poll(inno, 0xaf, v, v & RK3328_POST_PLL_LOCK_STATUS,
+++			1000, 10000);
+++	if (ret) {
+++		dev_err(inno->dev, "Post-PLL locking failed\n");
+++		return ret;
+++	}
+++
+++	/* Termination resistance */
+++	inno_write(inno, 0xc7, phy_cfg->regs[5]);
+++	inno_write(inno, 0xc5, phy_cfg->regs[6]);
+++	inno_write(inno, 0xc8, phy_cfg->regs[7]);
+++	inno_write(inno, 0xc9, phy_cfg->regs[8]);
+++	inno_write(inno, 0xca, phy_cfg->regs[8]);
+++	inno_write(inno, 0xcb, phy_cfg->regs[8]);
+++	inno_update_bits(inno, 0xb0, BIT(1), phy_cfg->regs[9] ? BIT(1) : 0);
+++
+++	/* TMDS sync detection counter length */
+++	temp = 47520000000ULL;
+++	do_div(temp, inno->tmdsclock);
+++	inno_write(inno, 0xd8, (temp >> 8) & 0xff);
+++	inno_write(inno, 0xd9, temp & 0xff);
+++
+++	/* Power up post PLL, band gap and TMDS driver */
+++	inno_update_bits(inno, 0xaa, RK3328_POST_PLL_POWER_DOWN, 0);
+++	inno_update_bits(inno, 0xb0, RK3328_BANDGAP_ENABLE,
+++			 RK3328_BANDGAP_ENABLE);
+++	inno_write(inno, 0xb2, 0x0f);
+++
+++	if (phy_cfg->tmdsclock > 340000000)
+++		msleep(100);
+++
+++	/* Pulse pdata_en */
+++	inno_update_bits(inno, 0x02, RK3328_PDATA_EN, 0);
+++	inno_update_bits(inno, 0x02, RK3328_PDATA_EN, RK3328_PDATA_EN);
+++
+++	/* Enable PHY IRQ */
+++	inno_write(inno, 0x05, 0x22);
+++	inno_write(inno, 0x07, 0x22);
+++	inno_write(inno, 0xcc, 0x0f);
+++
+++	return 0;
+++}
+++
+++static const struct inno_hdmi_phy_ops rk3528_hdmi_phy_ops = {
+++	.init = inno_hdmi_phy_rk3528_init,
+++	.power_on = inno_hdmi_phy_rk3528_power_on,
+++	.power_off = inno_hdmi_phy_rk3528_power_off,
+++};
+++
++ static const struct inno_hdmi_phy_drv_data rk3228_hdmi_phy_drv_data = {
++ 	.ops = &rk3228_hdmi_phy_ops,
++ 	.clk_ops = &inno_hdmi_phy_rk3228_clk_ops,
++@@ -1286,6 +1518,12 @@
++ 	.ops = &rk3328_hdmi_phy_ops,
++ 	.clk_ops = &inno_hdmi_phy_rk3328_clk_ops,
++ 	.phy_cfg_table = rk3328_phy_cfg,
+++};
+++
+++static const struct inno_hdmi_phy_drv_data rk3528_hdmi_phy_drv_data = {
+++	.ops = &rk3528_hdmi_phy_ops,
+++	.clk_ops = &inno_hdmi_phy_rk3528_clk_ops,
+++	.phy_cfg_table = rk3528_phy_cfg,
++ };
++ 
++ static const struct regmap_config inno_hdmi_phy_regmap_config = {
++@@ -1331,7 +1569,7 @@
++ 		return ret;
++ 	}
++ 
++-	inno->refpclk = devm_clk_get(inno->dev, "refpclk");
+++	inno->refpclk = devm_clk_get_optional(inno->dev, "refpclk");
++ 	if (IS_ERR(inno->refpclk)) {
++ 		ret = PTR_ERR(inno->refpclk);
++ 		dev_err(inno->dev, "failed to get ref clock: %d\n", ret);
++@@ -1421,6 +1659,9 @@
++ 	}, {
++ 		.compatible = "rockchip,rk3328-hdmi-phy",
++ 		.data = &rk3328_hdmi_phy_drv_data
+++	}, {
+++		.compatible = "rockchip,rk3528-hdmi-phy",
+++		.data = &rk3528_hdmi_phy_drv_data
++ 	}, { /* sentinel */ }
++ };
++ MODULE_DEVICE_TABLE(of, inno_hdmi_phy_of_match);
++
++--- a/drivers/gpu/drm/rockchip/dw_hdmi-rockchip.c
+++++ b/drivers/gpu/drm/rockchip/dw_hdmi-rockchip.c
++@@ -4,6 +4,8 @@
++  */
++ 
++ #include <linux/clk.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/interrupt.h>
++ #include <linux/hw_bitfield.h>
++ #include <linux/mfd/syscon.h>
++ #include <linux/module.h>
++@@ -51,6 +53,12 @@
++ #define RK3399_GRF_SOC_CON20		0x6250
++ #define RK3399_HDMI_LCDC_SEL		BIT(6)
++ 
+++#define RK3528_VO_GRF_HDMI_MASK		0x0014
+++#define RK3528_HDMI_SNKDET_SEL		BIT(6)
+++#define RK3528_HDMI_SNKDET		BIT(5)
+++#define RK3528_HDMI_SDAIN_MSK		BIT(1)
+++#define RK3528_HDMI_SCLIN_MSK		BIT(0)
+++
++ #define RK3568_GRF_VO_CON1		0x0364
++ #define RK3568_HDMI_SDAIN_MSK		BIT(15)
++ #define RK3568_HDMI_SCLIN_MSK		BIT(14)
++@@ -80,6 +88,7 @@
++ 	struct clk *grf_clk;
++ 	struct dw_hdmi *hdmi;
++ 	struct phy *phy;
+++	struct gpio_desc *hpd_gpio;
++ };
++ 
++ static struct rockchip_hdmi *to_rockchip_hdmi(struct drm_encoder *encoder)
++@@ -409,6 +418,79 @@
++ 	dw_hdmi_rk3328_read_hpd(dw_hdmi, data);
++ }
++ 
+++/*
+++ * The RK3528 HDMI controller does not sense hot-plug on its own pad. The
+++ * level is read from a GPIO and mirrored into the VO GRF sink-detect bit,
+++ * which the controller then sees as its regular HPD input.
+++ */
+++static void dw_hdmi_rk3528_set_snkdet(struct rockchip_hdmi *hdmi)
+++{
+++	int value = gpiod_get_value_cansleep(hdmi->hpd_gpio);
+++
+++	if (value < 0)
+++		return;
+++
+++	regmap_write(hdmi->regmap, RK3528_VO_GRF_HDMI_MASK,
+++		     FIELD_PREP_WM16(RK3528_HDMI_SNKDET, value ? 1 : 0));
+++}
+++
+++static irqreturn_t dw_hdmi_rk3528_hpd_irq(int irq, void *data)
+++{
+++	dw_hdmi_rk3528_set_snkdet(data);
+++
+++	return IRQ_HANDLED;
+++}
+++
+++static int dw_hdmi_rk3528_init_hpd(struct rockchip_hdmi *hdmi)
+++{
+++	struct device *dev = hdmi->dev;
+++	int irq, ret;
+++
+++	/*
+++	 * The input path of the HPD pad is only enabled while its GPIO output
+++	 * data bit is set, so request it high first and then turn it around.
+++	 */
+++	hdmi->hpd_gpio = devm_gpiod_get_optional(dev, "hpd", GPIOD_OUT_HIGH);
+++	if (IS_ERR(hdmi->hpd_gpio))
+++		return dev_err_probe(dev, PTR_ERR(hdmi->hpd_gpio),
+++				     "failed to get HPD GPIO\n");
+++	if (!hdmi->hpd_gpio)
+++		return 0;
+++
+++	ret = gpiod_direction_input(hdmi->hpd_gpio);
+++	if (ret)
+++		return ret;
+++
+++	irq = gpiod_to_irq(hdmi->hpd_gpio);
+++	if (irq < 0)
+++		return irq;
+++
+++	ret = devm_request_threaded_irq(dev, irq, NULL, dw_hdmi_rk3528_hpd_irq,
+++					IRQF_TRIGGER_RISING |
+++					IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
+++					"hdmi-hpd", hdmi);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "failed to request HPD irq\n");
+++
+++	return 0;
+++}
+++
+++static void dw_hdmi_rk3528_setup_hpd(struct dw_hdmi *dw_hdmi, void *data)
+++{
+++	struct rockchip_hdmi *hdmi = data;
+++
+++	dw_hdmi_phy_setup_hpd(dw_hdmi, data);
+++
+++	regmap_write(hdmi->regmap, RK3528_VO_GRF_HDMI_MASK,
+++		     FIELD_PREP_WM16(RK3528_HDMI_SNKDET_SEL,
+++				     hdmi->hpd_gpio ? 1 : 0) |
+++		     FIELD_PREP_WM16(RK3528_HDMI_SDAIN_MSK, 1) |
+++		     FIELD_PREP_WM16(RK3528_HDMI_SCLIN_MSK, 1));
+++
+++	if (hdmi->hpd_gpio)
+++		dw_hdmi_rk3528_set_snkdet(hdmi);
+++}
+++
++ static const struct dw_hdmi_phy_ops rk3228_hdmi_phy_ops = {
++ 	.init		= dw_hdmi_rockchip_genphy_init,
++ 	.disable	= dw_hdmi_rockchip_genphy_disable,
++@@ -462,6 +544,52 @@
++ 	.mode_valid = dw_hdmi_rockchip_mode_valid,
++ 	.phy_data = &rk3328_chip_data,
++ 	.phy_ops = &rk3328_hdmi_phy_ops,
+++	.phy_name = "inno_dw_hdmi_phy2",
+++	.phy_force_vendor = true,
+++	.use_drm_infoframe = true,
+++};
+++
+++static const struct dw_hdmi_phy_ops rk3528_hdmi_phy_ops = {
+++	.init		= dw_hdmi_rockchip_genphy_init,
+++	.disable	= dw_hdmi_rockchip_genphy_disable,
+++	.read_hpd	= dw_hdmi_phy_read_hpd,
+++	.update_hpd	= dw_hdmi_phy_update_hpd,
+++	.setup_hpd	= dw_hdmi_rk3528_setup_hpd,
+++};
+++
+++static struct rockchip_hdmi_chip_data rk3528_chip_data = {
+++	.lcdsel_grf_reg = -1,
+++	.max_tmds_clock = 594000,
+++};
+++
+++static enum drm_mode_status
+++dw_hdmi_rk3528_mode_valid(struct dw_hdmi *dw_hdmi, void *data,
+++			 const struct drm_display_info *info,
+++			 const struct drm_display_mode *mode)
+++{
+++	enum drm_mode_status status;
+++
+++	status = dw_hdmi_rockchip_mode_valid(dw_hdmi, data, info, mode);
+++	if (status != MODE_OK)
+++		return status;
+++
+++	/* This encoder currently transmits RGB888, so TMDS equals pixel rate. */
+++	if (info->max_tmds_clock && mode->clock > info->max_tmds_clock)
+++		return MODE_CLOCK_HIGH;
+++
+++	/* High TMDS rates require scrambling and a working SCDC link. */
+++	if (mode->clock > 340000 &&
+++	    (info->max_tmds_clock <= 340000 || !info->hdmi.scdc.supported ||
+++	     !info->hdmi.scdc.scrambling.supported))
+++		return MODE_CLOCK_HIGH;
+++
+++	return MODE_OK;
+++}
+++
+++static const struct dw_hdmi_plat_data rk3528_hdmi_drv_data = {
+++	.mode_valid = dw_hdmi_rk3528_mode_valid,
+++	.phy_data = &rk3528_chip_data,
+++	.phy_ops = &rk3528_hdmi_phy_ops,
++ 	.phy_name = "inno_dw_hdmi_phy2",
++ 	.phy_force_vendor = true,
++ 	.use_drm_infoframe = true,
++@@ -507,6 +635,9 @@
++ 	{ .compatible = "rockchip,rk3328-dw-hdmi",
++ 	  .data = &rk3328_hdmi_drv_data
++ 	},
+++	{ .compatible = "rockchip,rk3528-dw-hdmi",
+++	  .data = &rk3528_hdmi_drv_data
+++	},
++ 	{ .compatible = "rockchip,rk3399-dw-hdmi",
++ 	  .data = &rk3399_hdmi_drv_data
++ 	},
++@@ -581,6 +712,12 @@
++ 			hdmi->hdmiphy_clk = NULL;
++ 	}
++ 
+++	if (hdmi->chip_data == &rk3528_chip_data) {
+++		ret = dw_hdmi_rk3528_init_hpd(hdmi);
+++		if (ret)
+++			return ret;
+++	}
+++
++ 	if (hdmi->chip_data == &rk3568_chip_data) {
++ 		regmap_write(hdmi->regmap, RK3568_GRF_VO_CON1,
++ 			     FIELD_PREP_WM16(RK3568_HDMI_SDAIN_MSK, 1) |
++--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.h
+++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.h
++@@ -18,7 +18,7 @@
++ /* The VOP version of new SoC is bigger than the old */
++ #define VOP_VERSION_RK3568	VOP2_VERSION(0x40, 0x15, 0x8023)
++ #define VOP_VERSION_RK3588	VOP2_VERSION(0x40, 0x17, 0x6786)
++-#define VOP_VERSION_RK3528	VOP2_VERSION(0x50, 0x17, 0x1263)
+++#define VOP_VERSION_RK3528	VOP2_VERSION(0x50, 0x17, 0x4334)
++ #define VOP_VERSION_RK3562	VOP2_VERSION(0x50, 0x17, 0x4350)
++ #define VOP_VERSION_RK3576	VOP2_VERSION(0x50, 0x19, 0x9765)
++ 
++@@ -238,6 +238,8 @@
++ 	struct vop2 *vop2;
++ 	struct clk *dclk;
++ 	struct clk *dclk_src;
+++	/* This port owns a dclk reference and a share of the VOP resources. */
+++	bool enabled;
++ 	unsigned int id;
++ 	const struct vop2_video_port_data *data;
++ 
++@@ -446,6 +448,11 @@
++ 
++ /* Extra OVL register definition */
++ #define RK3576_SYS_EXTRA_ALPHA_CTRL		0x500
+++#define RK3528_OVL_SYS_PORT_SEL_IMD		0x504
+++#define RK3528_OVL_SYS_CLUSTER0_CTRL		0x510
+++#define RK3528_OVL_SYS_ESMART0_CTRL		0x520
+++#define RK3528_LUT_PORT_SEL__ESMART_LB_MODE	GENMASK(27, 26)
+++#define RK3528_ESMART_LB_MODE_4K_2K_2K		2
++ #define RK3576_CLUSTER0_MIX_SRC_COLOR_CTRL	0x530
++ #define RK3576_CLUSTER0_MIX_DST_COLOR_CTRL	0x534
++ #define RK3576_CLUSTER0_MIX_SRC_ALPHA_CTRL	0x538
++@@ -706,6 +713,7 @@
++ #define RK3568_DSP_IF_POL__MIPI_PIN_POL			GENMASK(19, 16)
++ #define RK3568_DSP_IF_POL__EDP_PIN_POL			GENMASK(15, 12)
++ #define RK3568_DSP_IF_POL__HDMI_PIN_POL			GENMASK(7, 4)
+++#define RK3568_DSP_IF_POL__HDMI_DCLK_POL		BIT(7)
++ #define RK3568_DSP_IF_POL__RGB_LVDS_PIN_POL		GENMASK(3, 0)
++ 
++ #define RK3588_DSP_IF_POL__DP1_PIN_POL			GENMASK(14, 12)
++@@ -773,6 +781,11 @@
++ 
++ #define POLFLAG_DCLK_INV	BIT(3)
++ 
+++#define RK3528_OVL_SYS_PORT_SEL_IMD__ESMART0		GENMASK(17, 16)
+++#define RK3528_OVL_SYS_PORT_SEL_IMD__CLUSTER0		GENMASK(1, 0)
+++#define RK3528_OVL_SYS_CLUSTER0_CTRL__DLY_NUM		GENMASK(15, 0)
+++#define RK3528_OVL_SYS_ESMART0_CTRL__DLY_NUM		GENMASK(7, 0)
+++
++ #define RK3576_OVL_CTRL__YUV_MODE			BIT(0)
++ #define RK3576_OVL_BG_MIX_CTRL__BG_DLY			GENMASK(31, 24)
++ 
++
++--- a/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
+++++ b/drivers/gpu/drm/rockchip/rockchip_drm_vop2.c
++@@ -788,7 +788,7 @@
++ 	vop2_writel(vop2, RK3588_SYS_PD_CTRL, pd);
++ }
++ 
++-static void vop2_enable(struct vop2 *vop2)
+++static int vop2_enable(struct vop2 *vop2)
++ {
++ 	int ret;
++ 	u32 version;
++@@ -796,25 +796,24 @@
++ 	ret = pm_runtime_resume_and_get(vop2->dev);
++ 	if (ret < 0) {
++ 		drm_err(vop2->drm, "failed to get pm runtime: %d\n", ret);
++-		return;
+++		return ret;
++ 	}
++ 
++ 	ret = vop2_core_clks_prepare_enable(vop2);
++-	if (ret) {
++-		pm_runtime_put_sync(vop2->dev);
++-		return;
++-	}
+++	if (ret)
+++		goto err_pm;
++ 
++ 	ret = rockchip_drm_dma_attach_device(vop2->drm, vop2->dev);
++ 	if (ret) {
++ 		drm_err(vop2->drm, "failed to attach dma mapping, %d\n", ret);
++-		return;
+++		goto err_clks;
++ 	}
++ 
++ 	version = vop2_readl(vop2, RK3568_VERSION_INFO);
++ 	if (version != vop2->version) {
++ 		drm_err(vop2->drm, "Hardware version(0x%08x) mismatch\n", version);
++-		return;
+++		ret = -ENODEV;
+++		goto err_dma;
++ 	}
++ 
++ 	/*
++@@ -826,6 +825,16 @@
++ 
++ 	if (vop2->version == VOP_VERSION_RK3588)
++ 		rk3588_vop2_power_domain_enable_all(vop2);
+++
+++	/* Esmart0 must retain a 4K line buffer regardless of the bootloader. */
+++	if (vop2->version == VOP_VERSION_RK3528) {
+++		ret = regmap_update_bits(vop2->map, RK3568_LUT_PORT_SEL,
+++					 RK3528_LUT_PORT_SEL__ESMART_LB_MODE,
+++					 FIELD_PREP(RK3528_LUT_PORT_SEL__ESMART_LB_MODE,
+++						    RK3528_ESMART_LB_MODE_4K_2K_2K));
+++		if (ret)
+++			goto err_dma;
+++	}
++ 
++ 	if (vop2->version <= VOP_VERSION_RK3588) {
++ 		vop2->old_layer_sel = vop2_readl(vop2, RK3568_OVL_LAYER_SEL);
++@@ -849,19 +858,72 @@
++ 		    VOP2_INT_BUS_ERRPR << 16 | VOP2_INT_BUS_ERRPR);
++ 	vop2_writel(vop2, RK3568_SYS1_INT_EN,
++ 		    VOP2_INT_BUS_ERRPR << 16 | VOP2_INT_BUS_ERRPR);
++-}
++-
++-static void vop2_disable(struct vop2 *vop2)
++-{
+++
+++	return 0;
+++
+++err_dma:
++ 	rockchip_drm_dma_detach_device(vop2->drm, vop2->dev);
++-
++-	pm_runtime_put_sync(vop2->dev);
++-
++-	regcache_drop_region(vop2->map, 0, vop2_regmap_config.max_register);
++-
+++err_clks:
++ 	clk_disable_unprepare(vop2->pclk);
++ 	clk_disable_unprepare(vop2->aclk);
++ 	clk_disable_unprepare(vop2->hclk);
+++err_pm:
+++	pm_runtime_put_sync(vop2->dev);
+++	return ret;
+++}
+++
+++static void vop2_disable(struct vop2 *vop2)
+++{
+++	rockchip_drm_dma_detach_device(vop2->drm, vop2->dev);
+++
+++	pm_runtime_put_sync(vop2->dev);
+++
+++	regcache_drop_region(vop2->map, 0, vop2_regmap_config.max_register);
+++
+++	clk_disable_unprepare(vop2->pclk);
+++	clk_disable_unprepare(vop2->aclk);
+++	clk_disable_unprepare(vop2->hclk);
+++}
+++
+++static int vop2_vp_enable(struct vop2_video_port *vp)
+++{
+++	struct vop2 *vop2 = vp->vop2;
+++	int ret;
+++
+++	if (vp->enabled)
+++		return 0;
+++
+++	ret = clk_prepare_enable(vp->dclk);
+++	if (ret)
+++		return ret;
+++
+++	if (!vop2->enable_count) {
+++		ret = vop2_enable(vop2);
+++		if (ret) {
+++			clk_disable_unprepare(vp->dclk);
+++			return ret;
+++		}
+++	}
+++
+++	vop2->enable_count++;
+++	vp->enabled = true;
+++	return 0;
+++}
+++
+++static void vop2_vp_disable(struct vop2_video_port *vp)
+++{
+++	struct vop2 *vop2 = vp->vop2;
+++
+++	if (!vp->enabled)
+++		return;
+++
+++	if (vp->dclk_src)
+++		clk_set_parent(vp->dclk, vp->dclk_src);
+++	clk_disable_unprepare(vp->dclk);
+++	vp->enabled = false;
+++
+++	if (!--vop2->enable_count)
+++		vop2_disable(vop2);
++ }
++ 
++ static bool vop2_vp_dsp_lut_is_enabled(struct vop2_video_port *vp)
++@@ -935,10 +997,14 @@
++ 
++ 	vop2_lock(vop2);
++ 
+++	if (!vp->enabled)
+++		goto out_unlock;
+++
++ 	old_crtc_state = drm_atomic_get_old_crtc_state(state, crtc);
++ 	drm_atomic_helper_disable_planes_on_crtc(old_crtc_state, false);
++ 
++ 	drm_crtc_vblank_off(crtc);
+++	vop2_crtc_disable_irq(vp, VP_INT_POST_BUF_EMPTY);
++ 
++ 	/*
++ 	 * Vop standby will take effect at end of current frame,
++@@ -960,16 +1026,9 @@
++ 
++ 	vop2_crtc_disable_irq(vp, VP_INT_DSP_HOLD_VALID);
++ 
++-	if (vp->dclk_src)
++-		clk_set_parent(vp->dclk, vp->dclk_src);
++-
++-	clk_disable_unprepare(vp->dclk);
++-
++-	vop2->enable_count--;
++-
++-	if (!vop2->enable_count)
++-		vop2_disable(vop2);
++-
+++	vop2_vp_disable(vp);
+++
+++out_unlock:
++ 	vop2_unlock(vop2);
++ 
++ 	if (crtc->state->event && !crtc->state->active) {
++@@ -1099,6 +1158,9 @@
++ 	struct drm_plane_state *old_pstate = NULL;
++ 	struct vop2_win *win = to_vop2_win(plane);
++ 	struct vop2 *vop2 = win->vop2;
+++
+++	if (!vop2->enable_count)
+++		return;
++ 
++ 	drm_dbg(vop2->drm, "%s disable\n", win->data->name);
++ 
++@@ -1200,6 +1262,9 @@
++ 	if (WARN_ON(!crtc))
++ 		return;
++ 
+++	if (!vp->enabled)
+++		return;
+++
++ 	if (!pstate->visible) {
++ 		vop2_plane_atomic_disable(plane, state);
++ 		return;
++@@ -1658,18 +1723,13 @@
++ 
++ 	vop2_lock(vop2);
++ 
++-	ret = clk_prepare_enable(vp->dclk);
+++	ret = vop2_vp_enable(vp);
++ 	if (ret < 0) {
++-		drm_err(vop2->drm, "failed to enable dclk for video port%d - %d\n",
+++		drm_err(vop2->drm, "failed to enable video port%d: %d\n",
++ 			vp->id, ret);
++ 		vop2_unlock(vop2);
++ 		return;
++ 	}
++-
++-	if (!vop2->enable_count)
++-		vop2_enable(vop2);
++-
++-	vop2->enable_count++;
++ 
++ 	vcstate->yuv_overlay = is_yuv_output(vcstate->bus_format);
++ 
++@@ -1694,10 +1754,8 @@
++ 		clock = vop2->ops->setup_intf_mux(vp, rkencoder->crtc_endpoint_id, polflags);
++ 	}
++ 
++-	if (!clock) {
++-		vop2_unlock(vop2);
++-		return;
++-	}
+++	if (!clock)
+++		goto err_standby;
++ 
++ 	if (vcstate->output_mode == ROCKCHIP_OUT_MODE_AAAA &&
++ 	    !(vp_data->feature & VOP2_VP_FEATURE_OUTPUT_10BIT))
++@@ -1802,3 +1860,8 @@
++ 
++-	clk_set_rate(vp->dclk, clock);
+++	ret = clk_set_rate(vp->dclk, clock);
+++	if (ret) {
+++		drm_err(vop2->drm, "failed to set dclk for video port%d: %d\n",
+++			vp->id, ret);
+++		goto err_standby;
+++	}
++ 
++@@ -1812,6 +1875,17 @@
++ 
++ 	drm_crtc_vblank_on(crtc);
++ 
+++	vop2_unlock(vop2);
+++	return;
+++
+++err_standby:
+++	vop2_crtc_disable_irq(vp, VP_INT_POST_BUF_EMPTY);
+++	vop2_vp_write(vp, RK3568_VP_DSP_CTRL, RK3568_VP_DSP_CTRL__STANDBY);
+++	vop2_cfg_done(vp);
+++	/*
+++	 * atomic_enable cannot report failure to the DRM state. Keep resources
+++	 * until atomic_disable so later plane updates still have register access.
+++	 */
++ 	vop2_unlock(vop2);
++ }
++ 
++@@ -1870,7 +1944,25 @@
++ 	struct vop2_video_port *vp = to_vop2_video_port(crtc);
++ 	struct vop2 *vop2 = vp->vop2;
++ 
+++	if (!vp->enabled)
+++		return;
+++
++ 	vop2->ops->setup_overlay(vp);
+++}
+++
+++static void vop2_crtc_queue_event(struct drm_crtc *crtc)
+++{
+++	struct vop2_video_port *vp = to_vop2_video_port(crtc);
+++
+++	spin_lock_irq(&crtc->dev->event_lock);
+++	if (crtc->state->event) {
+++		if (!vp->enabled || drm_crtc_vblank_get(crtc))
+++			drm_crtc_send_vblank_event(crtc, crtc->state->event);
+++		else
+++			vp->event = crtc->state->event;
+++		crtc->state->event = NULL;
+++	}
+++	spin_unlock_irq(&crtc->dev->event_lock);
++ }
++ 
++ static void vop2_crtc_atomic_flush(struct drm_crtc *crtc,
++@@ -1880,6 +1972,11 @@
++ 	struct vop2_video_port *vp = to_vop2_video_port(crtc);
++ 	struct vop2 *vop2 = vp->vop2;
++ 
+++	if (!vp->enabled) {
+++		vop2_crtc_queue_event(crtc);
+++		return;
+++	}
+++
++ 	/* In case of modeset, gamma lut update already happened in atomic enable */
++ 	if (!drm_atomic_crtc_needs_modeset(crtc_state) && crtc_state->color_mgmt_changed)
++ 		vop2_crtc_atomic_try_set_gamma_locked(vop2, vp, crtc, crtc_state);
++@@ -1888,15 +1985,7 @@
++ 
++ 	vop2_cfg_done(vp);
++ 
++-	spin_lock_irq(&crtc->dev->event_lock);
++-
++-	if (crtc->state->event) {
++-		WARN_ON(drm_crtc_vblank_get(crtc));
++-		vp->event = crtc->state->event;
++-		crtc->state->event = NULL;
++-	}
++-
++-	spin_unlock_irq(&crtc->dev->event_lock);
+++	vop2_crtc_queue_event(crtc);
++ }
++ 
++ static const struct drm_crtc_helper_funcs vop2_crtc_helper_funcs = {
++
++--- a/drivers/gpu/drm/rockchip/rockchip_vop2_reg.c
+++++ b/drivers/gpu/drm/rockchip/rockchip_vop2_reg.c
++@@ -2504,6 +2504,150 @@
++ 	.setup_overlay = rk3568_vop2_setup_overlay,
++ };
++ 
+++static unsigned long rk3528_set_intf_mux(struct vop2_video_port *vp, int id, u32 polflags)
+++{
+++	struct vop2 *vop2 = vp->vop2;
+++	unsigned long clock;
+++	u32 dip;
+++
+++	clock = rk3568_set_intf_mux(vp, id, polflags);
+++	if (!clock)
+++		return 0;
+++
+++	/* The HDMI controller samples the pixel data on the inverted dclk */
+++	if (id == ROCKCHIP_VOP2_EP_HDMI0) {
+++		dip = vop2_readl(vop2, RK3568_DSP_IF_POL);
+++		dip |= RK3568_DSP_IF_POL__HDMI_DCLK_POL;
+++		vop2_writel(vop2, RK3568_DSP_IF_POL, dip);
+++	}
+++
+++	return clock;
+++}
+++
+++/*
+++ * The overlay of the RK3528 is laid out like the RK3576 one, but the
+++ * port assignment and the delay of the windows live in the OVL_SYS block
+++ * instead of the window registers.
+++ */
+++static void rk3528_vop2_setup_overlay(struct vop2_video_port *vp)
+++{
+++	struct vop2 *vop2 = vp->vop2;
+++	struct drm_crtc *crtc = &vp->crtc;
+++	struct drm_plane *plane;
+++	u32 port_sel;
+++
+++	vp->win_mask = 0;
+++	port_sel = vop2_readl(vop2, RK3528_OVL_SYS_PORT_SEL_IMD);
+++
+++	drm_atomic_crtc_for_each_plane(plane, crtc) {
+++		struct vop2_win *win = to_vop2_win(plane);
+++
+++		vp->win_mask |= BIT(win->data->phys_id);
+++
+++		if (vop2_cluster_window(win))
+++			vop2_setup_cluster_alpha(vop2, win);
+++
+++		switch (win->data->phys_id) {
+++		case ROCKCHIP_VOP2_CLUSTER0:
+++			port_sel &= ~RK3528_OVL_SYS_PORT_SEL_IMD__CLUSTER0;
+++			port_sel |= FIELD_PREP(RK3528_OVL_SYS_PORT_SEL_IMD__CLUSTER0, vp->id);
+++			vop2_writel(vop2, RK3528_OVL_SYS_CLUSTER0_CTRL, 0);
+++			break;
+++		case ROCKCHIP_VOP2_ESMART0:
+++			port_sel &= ~RK3528_OVL_SYS_PORT_SEL_IMD__ESMART0;
+++			port_sel |= FIELD_PREP(RK3528_OVL_SYS_PORT_SEL_IMD__ESMART0, vp->id);
+++			vop2_writel(vop2, RK3528_OVL_SYS_ESMART0_CTRL, 0);
+++			break;
+++		}
+++	}
+++
+++	if (!vp->win_mask)
+++		return;
+++
+++	vop2_writel(vop2, RK3528_OVL_SYS_PORT_SEL_IMD, port_sel);
+++	rk3576_vop2_setup_layer_mixer(vp);
+++	vop2_setup_alpha(vp);
+++}
+++
+++static const struct vop2_ops rk3528_vop_ops = {
+++	.setup_intf_mux = rk3528_set_intf_mux,
+++	.setup_bg_dly = rk3576_vop2_setup_bg_dly,
+++	.setup_overlay = rk3528_vop2_setup_overlay,
+++};
+++
+++static const struct vop2_video_port_data rk3528_vop_video_ports[] = {
+++	{
+++		.id = 0,
+++		.feature = VOP2_VP_FEATURE_OUTPUT_10BIT,
+++		.max_output = { 4096, 4096 },
+++		/* win layer_mix hdr */
+++		.pre_scan_max_dly = { 8, 6, 2, 0 },
+++		.offset = 0xc00,
+++		.pixel_rate = 1,
+++	},
+++};
+++
+++/*
+++ * rk3528 vop with 1 cluster and 4 esmart win, VP0 drives HDMI and VP1 the
+++ * CVBS encoder. Only VP0 with Esmart0 and Cluster0 is described for now.
+++ *
+++ * AXI config::
+++ *
+++ * * Cluster0 win0: 0x2, 0x3
+++ * * Cluster0 win1: 0x4, 0x5
+++ * * Esmart0:       0x6, 0x7
+++ */
+++static const struct vop2_win_data rk3528_vop_win_data[] = {
+++	{
+++		.name = "Esmart0-win0",
+++		.phys_id = ROCKCHIP_VOP2_ESMART0,
+++		.base = 0x1800,
+++		.possible_vp_mask = BIT(0),
+++		.formats = formats_rk356x_esmart,
+++		.nformats = ARRAY_SIZE(formats_rk356x_esmart),
+++		.format_modifiers = format_modifiers,
+++		.layer_sel_id = { 1, 0xf, 0xf, 0xf },
+++		.supported_rotations = DRM_MODE_REFLECT_Y,
+++		.type = DRM_PLANE_TYPE_PRIMARY,
+++		.axi_yrgb_r_id = 6,
+++		.axi_uv_r_id = 7,
+++		.max_upscale_factor = 8,
+++		.max_downscale_factor = 8,
+++	}, {
+++		.name = "Cluster0-win0",
+++		.phys_id = ROCKCHIP_VOP2_CLUSTER0,
+++		.base = 0x1000,
+++		.possible_vp_mask = BIT(0),
+++		.formats = formats_cluster,
+++		.nformats = ARRAY_SIZE(formats_cluster),
+++		.format_modifiers = format_modifiers,
+++		.layer_sel_id = { 0, 0xf, 0xf, 0xf },
+++		.supported_rotations = DRM_MODE_REFLECT_X | DRM_MODE_REFLECT_Y,
+++		.type = DRM_PLANE_TYPE_OVERLAY,
+++		.axi_yrgb_r_id = 2,
+++		.axi_uv_r_id = 3,
+++		.max_upscale_factor = 4,
+++		.max_downscale_factor = 4,
+++		.feature = WIN_FEATURE_CLUSTER,
+++	},
+++};
+++
+++static const struct vop2_data rk3528_vop = {
+++	.version = VOP_VERSION_RK3528,
+++	.nr_vps = 1,
+++	.max_input = { 4096, 4096 },
+++	.max_output = { 4096, 4096 },
+++	.vp = rk3528_vop_video_ports,
+++	.win = rk3528_vop_win_data,
+++	.win_size = ARRAY_SIZE(rk3528_vop_win_data),
+++	.cluster_reg = rk3576_vop_cluster_regs,
+++	.nr_cluster_regs = ARRAY_SIZE(rk3576_vop_cluster_regs),
+++	.smart_reg = rk3568_vop_smart_regs,
+++	.nr_smart_regs = ARRAY_SIZE(rk3568_vop_smart_regs),
+++	.ops = &rk3528_vop_ops,
+++	.soc_id = 3528,
+++};
+++
++ static const struct vop2_data rk3566_vop = {
++ 	.version = VOP_VERSION_RK3568,
++ 	.feature = VOP2_FEATURE_HAS_SYS_GRF,
++@@ -2583,6 +2727,9 @@
++ 
++ static const struct of_device_id vop2_dt_match[] = {
++ 	{
+++		.compatible = "rockchip,rk3528-vop",
+++		.data = &rk3528_vop,
+++	}, {
++ 		.compatible = "rockchip,rk3566-vop",
++ 		.data = &rk3566_vop,
++ 	}, {
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0006-rk3528-analog-codec.patch b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0006-rk3528-analog-codec.patch
+new file mode 100644
+index 000000000..f9b981785
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/patches/linux/0006-rk3528-analog-codec.patch
+@@ -0,0 +1,1016 @@
++Backport RK3528 analog codec from W132D d9bfd153f813.
++
++--- a/sound/soc/codecs/Kconfig
+++++ b/sound/soc/codecs/Kconfig
++@@ -2788,4 +2788,8 @@
++ 	select SND_SOC_LPASS_MACRO_COMMON
++ 	tristate "Qualcomm TX Macro in LPASS(Low Power Audio SubSystem)"
++ 
+++config SND_SOC_R69MAX_CODEC
+++	tristate "R69MAX RK3528 analog audio codec"
+++	select REGMAP_MMIO
+++
++ endmenu
++--- a/sound/soc/codecs/Makefile
+++++ b/sound/soc/codecs/Makefile
++@@ -874,3 +874,5 @@
++ 
++ # Mux
++ obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
+++
+++obj-$(CONFIG_SND_SOC_R69MAX_CODEC) += rk3528_codec.o
++--- /dev/null
+++++ b/sound/soc/codecs/rk3528_codec.c
++@@ -0,0 +1,753 @@
+++/*
+++ * W132D backport note
+++ *
+++ * Source: armbian/linux-rockchip @ rk-6.1-rkr5, sound/soc/codecs/rk3528_codec.c
+++ * Changes: Linux 6.1 -> 7.1.10 API adaptation only. Register sequences,
+++ * timings, and defaults are unchanged.
+++ */
+++// SPDX-License-Identifier: GPL-2.0+
+++/*
+++ * rk3528_codec.c - Rockchip RK3528 SoC Codec Driver
+++ *
+++ * Copyright (C) 2022 Rockchip Electronics Co., Ltd.
+++ */
+++
+++#include <linux/clk.h>
+++#include <linux/device.h>
+++#include <linux/delay.h>
+++#include <linux/module.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/of_platform.h>
+++#include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regmap.h>
+++#include <linux/reset.h>
+++#include <sound/pcm_params.h>
+++#include <sound/soc.h>
+++#include <sound/tlv.h>
+++
+++#include "rk3528_codec.h"
+++
+++#define CODEC_DRV_NAME			"rk3528-acodec"
+++
+++struct rk3528_codec_priv {
+++	const struct device *plat_dev;
+++	struct reset_control *reset;
+++	struct regmap *regmap;
+++	struct clk *pclk;
+++	struct clk *mclk;
+++	struct gpio_desc *pa_ctl_gpio;
+++	struct snd_soc_component *component;
+++	u32 pa_ctl_delay_ms;
+++};
+++
+++static void rk3528_codec_pa_ctrl(struct rk3528_codec_priv *rk3528, bool on)
+++{
+++	if (!rk3528->pa_ctl_gpio)
+++		return;
+++
+++	if (on) {
+++		gpiod_direction_output(rk3528->pa_ctl_gpio, on);
+++		msleep(rk3528->pa_ctl_delay_ms);
+++	} else {
+++		gpiod_direction_output(rk3528->pa_ctl_gpio, on);
+++	}
+++}
+++
+++static int rk3528_codec_reset(struct snd_soc_component *component)
+++{
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	reset_control_assert(rk3528->reset);
+++	usleep_range(10000, 11000);		/* estimated value */
+++	reset_control_deassert(rk3528->reset);
+++
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG00,
+++			   ACODEC_DAC_RST_MASK |
+++			   ACODEC_SYS_RST_MASK,
+++			   ACODEC_DAC_RST_N |
+++			   ACODEC_SYS_RST_N);
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG02,
+++			   ACODEC_DAC_I2S_RST_MASK,
+++			   ACODEC_DAC_I2S_RST_N);
+++	usleep_range(10000, 11000);		/* estimated value */
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG00,
+++			   ACODEC_DAC_RST_MASK |
+++			   ACODEC_SYS_RST_MASK,
+++			   ACODEC_DAC_RST_P |
+++			   ACODEC_SYS_RST_P);
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG02,
+++			   ACODEC_DAC_I2S_RST_MASK,
+++			   ACODEC_DAC_I2S_RST_P);
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_power_on(struct rk3528_codec_priv *rk3528)
+++{
+++	/* vendor step 0, Supply the power of the digital part and reset the audio codec. */
+++	/* vendor step 1 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_POP_CTRL_MASK,
+++			   ACODEC_DAC_L_POP_CTRL_ON);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_POP_CTRL_MASK,
+++			   ACODEC_DAC_R_POP_CTRL_ON);
+++	/* vendor step 2 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA01,
+++			   ACODEC_VREF_SEL_MASK, ACODEC_VREF_SEL(0xff));
+++	/* vendor step 3, supply the power of the analog part */
+++	/* vendor step 4 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA00,
+++			   ACODEC_VREF_MASK, ACODEC_VREF_EN);
+++
+++	/* vendor step 5, Wait until the voltage of VCM keeps stable at the AVDD/2. */
+++	usleep_range(20000, 22000);
+++	/* vendor step 6 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA01,
+++			   ACODEC_VREF_SEL_MASK, ACODEC_VREF_SEL(2));
+++	return 0;
+++}
+++
+++static int rk3528_codec_power_off(struct rk3528_codec_priv *rk3528)
+++{
+++	/*
+++	 * vendor step 0. Keep the power on and disable the DAC and ADC path.
+++	 */
+++	/* vendor step 1 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA01,
+++			   ACODEC_VREF_SEL_MASK, ACODEC_VREF_SEL(0xff));
+++	/* vendor step 2 */
+++	/* vendor step 3 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA00,
+++			   ACODEC_VREF_MASK, ACODEC_VREF_DIS);
+++	/* vendor step 4. Wait until the voltage of VCM keep stable at AGND. */
+++	usleep_range(20000, 22000);
+++	/* vendor step 5, power off the analog power supply */
+++	/* vendor step 6, power off the digital power supply */
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_dac_enable(struct rk3528_codec_priv *rk3528)
+++{
+++	/* vendor step 0, power up the codec and input the mute signal */
+++	/* vendor step 1 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA00,
+++			   ACODEC_IBIAS_DAC_MASK,
+++			   ACODEC_IBIAS_DAC_EN);
+++	/* vendor step 2 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_BUF_MASK,
+++			   ACODEC_DAC_L_BUF_EN);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_BUF_MASK,
+++			   ACODEC_DAC_R_BUF_EN);
+++	/* vendor step 3 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_POP_CTRL_MASK,
+++			   ACODEC_DAC_L_POP_CTRL_ON);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_POP_CTRL_MASK,
+++			   ACODEC_DAC_R_POP_CTRL_ON);
+++	/* vendor step 4 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_MASK,
+++			   ACODEC_LINEOUT_L_EN);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_MASK,
+++			   ACODEC_LINEOUT_R_EN);
+++	/* vendor step 5 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_INIT_MASK,
+++			   ACODEC_LINEOUT_L_INIT_WORK);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_INIT_MASK,
+++			   ACODEC_LINEOUT_R_INIT_WORK);
+++	/* vendor step 6 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_VREF_MASK,
+++			   ACODEC_DAC_L_VREF_EN);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_VREF_MASK,
+++			   ACODEC_DAC_R_VREF_EN);
+++	/* vendor step 7 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_CLK_MASK,
+++			   ACODEC_DAC_L_CLK_EN);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_CLK_MASK,
+++			   ACODEC_DAC_R_CLK_EN);
+++	/* vendor step 8 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_MASK,
+++			   ACODEC_DAC_L_EN);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_MASK,
+++			   ACODEC_DAC_R_EN);
+++	/* vendor step 9 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_INIT_MASK,
+++			   ACODEC_DAC_L_WORK);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_INIT_MASK,
+++			   ACODEC_DAC_R_WORK);
+++	/* vendor step 10 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_MUTE_MASK,
+++			   ACODEC_LINEOUT_L_WORK);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_MUTE_MASK,
+++			   ACODEC_LINEOUT_R_WORK);
+++	/* vendor step 11, select the gain */
+++	/* vendor step 12, play music */
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_dac_disable(struct rk3528_codec_priv *rk3528)
+++{
+++	/* vendor step 0, keep the dac channel work and input the mute signal */
+++	/* vendor step 1, select the gain */
+++	/* vendor step 2 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_MUTE_MASK,
+++			   ACODEC_LINEOUT_L_MUTE);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_MUTE_MASK,
+++			   ACODEC_LINEOUT_R_MUTE);
+++	/* vendor step 3 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_INIT_MASK,
+++			   ACODEC_LINEOUT_L_INIT);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_INIT_MASK,
+++			   ACODEC_LINEOUT_R_INIT);
+++	/* vendor step 4 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA09,
+++			   ACODEC_LINEOUT_L_MASK,
+++			   ACODEC_LINEOUT_L_DIS);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0D,
+++			   ACODEC_LINEOUT_R_MASK,
+++			   ACODEC_LINEOUT_R_DIS);
+++	/* vendor step 5 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_MASK,
+++			   ACODEC_DAC_L_DIS);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_MASK,
+++			   ACODEC_DAC_R_DIS);
+++	/* vendor step 6 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_CLK_MASK,
+++			   ACODEC_DAC_L_CLK_DIS);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_CLK_MASK,
+++			   ACODEC_DAC_R_CLK_DIS);
+++	/* vendor step 7 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_VREF_MASK,
+++			   ACODEC_DAC_L_VREF_DIS);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_VREF_MASK,
+++			   ACODEC_DAC_R_VREF_DIS);
+++	/* vendor step 8 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_POP_CTRL_MASK,
+++			   ACODEC_DAC_L_POP_CTRL_OFF);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_POP_CTRL_MASK,
+++			   ACODEC_DAC_R_POP_CTRL_OFF);
+++	/* vendor step 9 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_BUF_MASK,
+++			   ACODEC_DAC_L_BUF_DIS);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_BUF_MASK,
+++			   ACODEC_DAC_R_BUF_DIS);
+++	/* vendor step 10 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA00,
+++			   ACODEC_IBIAS_DAC_MASK,
+++			   ACODEC_IBIAS_DAC_DIS);
+++	/* vendor step 9 */
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA08,
+++			   ACODEC_DAC_L_INIT_MASK,
+++			   ACODEC_DAC_L_INIT);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0C,
+++			   ACODEC_DAC_R_INIT_MASK,
+++			   ACODEC_DAC_R_INIT);
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_dac_dig_config(struct rk3528_codec_priv *rk3528,
+++				       struct snd_pcm_hw_params *params)
+++{
+++	unsigned int dac_aif1 = 0;
+++
+++	switch (params_format(params)) {
+++	case SNDRV_PCM_FORMAT_S16_LE:
+++		dac_aif1 |= ACODEC_DAC_I2S_16B;
+++		break;
+++	case SNDRV_PCM_FORMAT_S20_3LE:
+++		dac_aif1 |= ACODEC_DAC_I2S_20B;
+++		break;
+++	case SNDRV_PCM_FORMAT_S24_LE:
+++		dac_aif1 |= ACODEC_DAC_I2S_24B;
+++		break;
+++	case SNDRV_PCM_FORMAT_S32_LE:
+++		dac_aif1 |= ACODEC_DAC_I2S_32B;
+++		break;
+++	default:
+++		return -EINVAL;
+++	}
+++
+++	dac_aif1 |= ACODEC_DAC_I2S_I2S;
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG01,
+++			   ACODEC_DAC_I2S_WL_MASK |
+++			   ACODEC_DAC_I2S_FMT_MASK,
+++			   dac_aif1);
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG02,
+++			   ACODEC_DAC_I2S_RST_MASK,
+++			   ACODEC_DAC_I2S_RST_P);
+++
+++	return 0;
+++}
+++
+++static int rk3528_set_dai_fmt(struct snd_soc_dai *codec_dai,
+++			      unsigned int fmt)
+++{
+++	struct snd_soc_component *component = codec_dai->component;
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++	unsigned int dac_aif1 = 0, dac_aif2 = 0;
+++
+++	switch (fmt & SND_SOC_DAIFMT_MASTER_MASK) {
+++	case SND_SOC_DAIFMT_CBC_CFC:
+++		dac_aif2 |= ACODEC_DAC_I2S_MST_FUNC_SLAVE;
+++		dac_aif2 |= ACODEC_DAC_I2S_MST_IO_SLAVE;
+++		break;
+++	case SND_SOC_DAIFMT_CBP_CFP:
+++		dac_aif2 |= ACODEC_DAC_I2S_MST_FUNC_MASTER;
+++		dac_aif2 |= ACODEC_DAC_I2S_MST_IO_MASTER;
+++		break;
+++	default:
+++		return -EINVAL;
+++	}
+++
+++	switch (fmt & SND_SOC_DAIFMT_FORMAT_MASK) {
+++	case SND_SOC_DAIFMT_I2S:
+++		dac_aif1 |= ACODEC_DAC_I2S_I2S;
+++		break;
+++	case SND_SOC_DAIFMT_LEFT_J:
+++		dac_aif1 |= ACODEC_DAC_I2S_LJM;
+++		break;
+++	default:
+++		return -EINVAL;
+++	}
+++
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG01,
+++			   ACODEC_DAC_I2S_FMT_MASK,
+++			   dac_aif1);
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG02,
+++			   ACODEC_DAC_I2S_MST_FUNC_MASK |
+++			   ACODEC_DAC_I2S_MST_IO_MASK,
+++			   dac_aif2);
+++
+++	return 0;
+++}
+++
+++static int rk3528_mute_stream(struct snd_soc_dai *dai, int mute, int stream)
+++{
+++	struct snd_soc_component *component = dai->component;
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	if (stream == SNDRV_PCM_STREAM_PLAYBACK) {
+++		if (mute) {
+++			/* Mute DAC LINEOUT */
+++			regmap_update_bits(rk3528->regmap,
+++					   ACODEC_ANA09,
+++					   ACODEC_LINEOUT_L_MUTE_MASK,
+++					   ACODEC_LINEOUT_L_MUTE);
+++			regmap_update_bits(rk3528->regmap,
+++					   ACODEC_ANA0D,
+++					   ACODEC_LINEOUT_R_MUTE_MASK,
+++					   ACODEC_LINEOUT_R_MUTE);
+++			rk3528_codec_pa_ctrl(rk3528, false);
+++		} else {
+++			/* Unmute DAC LINEOUT */
+++			regmap_update_bits(rk3528->regmap,
+++					   ACODEC_ANA09,
+++					   ACODEC_LINEOUT_L_MUTE_MASK,
+++					   ACODEC_LINEOUT_L_WORK);
+++			regmap_update_bits(rk3528->regmap,
+++					   ACODEC_ANA0D,
+++					   ACODEC_LINEOUT_R_MUTE_MASK,
+++					   ACODEC_LINEOUT_R_WORK);
+++			rk3528_codec_pa_ctrl(rk3528, true);
+++		}
+++	}
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_default_gains(struct rk3528_codec_priv *rk3528)
+++{
+++	/* Prepare DAC gains */
+++	/* set LINEOUT default gains */
+++	regmap_update_bits(rk3528->regmap, ACODEC_DIG06,
+++			   ACODEC_DAC_DIG_GAIN_MASK,
+++			   ACODEC_DAC_DIG_GAIN(ACODEC_DAC_DIG_0DB));
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0B,
+++			   ACODEC_LINEOUT_L_GAIN_MASK,
+++			   ACODEC_DAC_LINEOUT_GAIN_0DB);
+++	regmap_update_bits(rk3528->regmap, ACODEC_ANA0F,
+++			   ACODEC_LINEOUT_R_GAIN_MASK,
+++			   ACODEC_DAC_LINEOUT_GAIN_0DB);
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_open_playback(struct rk3528_codec_priv *rk3528)
+++{
+++	rk3528_codec_dac_enable(rk3528);
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_close_playback(struct rk3528_codec_priv *rk3528)
+++{
+++	rk3528_codec_dac_disable(rk3528);
+++	return 0;
+++}
+++
+++static int rk3528_codec_dlp_down(struct rk3528_codec_priv *rk3528)
+++{
+++	return 0;
+++}
+++
+++static int rk3528_codec_dlp_up(struct rk3528_codec_priv *rk3528)
+++{
+++	rk3528_codec_power_on(rk3528);
+++
+++	return 0;
+++}
+++
+++static int rk3528_hw_params(struct snd_pcm_substream *substream,
+++			    struct snd_pcm_hw_params *params,
+++			    struct snd_soc_dai *dai)
+++{
+++	struct snd_soc_component *component = dai->component;
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+++		rk3528_codec_open_playback(rk3528);
+++		rk3528_codec_dac_dig_config(rk3528, params);
+++	}
+++
+++	return 0;
+++}
+++
+++static void rk3528_pcm_shutdown(struct snd_pcm_substream *substream,
+++				struct snd_soc_dai *dai)
+++{
+++	struct snd_soc_component *component = dai->component;
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+++		rk3528_codec_close_playback(rk3528);
+++
+++	regcache_cache_only(rk3528->regmap, false);
+++	regcache_sync(rk3528->regmap);
+++}
+++
+++static int rk3528_codec_prepare(struct rk3528_codec_priv *rk3528)
+++{
+++	/* Clear registers for ADC and DAC */
+++	rk3528_codec_close_playback(rk3528);
+++	rk3528_codec_default_gains(rk3528);
+++
+++	return 0;
+++}
+++
+++static int rk3528_set_sysclk(struct snd_soc_dai *dai, int clk_id,
+++			     unsigned int freq, int dir)
+++{
+++	struct snd_soc_component *component = dai->component;
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++	int ret;
+++
+++	if (!freq)
+++		return 0;
+++
+++	ret = clk_set_rate(rk3528->mclk, freq);
+++	if (ret)
+++		dev_err(rk3528->plat_dev, "Failed to set mclk %d\n", ret);
+++
+++	return ret;
+++}
+++
+++static const struct snd_soc_dai_ops rk3528_dai_ops = {
+++	.hw_params = rk3528_hw_params,
+++	.set_fmt = rk3528_set_dai_fmt,
+++	.mute_stream = rk3528_mute_stream,
+++	.shutdown = rk3528_pcm_shutdown,
+++	.set_sysclk = rk3528_set_sysclk,
+++};
+++
+++static struct snd_soc_dai_driver rk3528_dai[] = {
+++	{
+++		.name = "rk3528-hifi",
+++		.id = ACODEC_HIFI,
+++		.playback = {
+++			.stream_name = "HiFi Playback",
+++			.channels_min = 1,
+++			.channels_max = 2,
+++			.rates = SNDRV_PCM_RATE_8000_192000,
+++			.formats = (SNDRV_PCM_FMTBIT_S16_LE |
+++				    SNDRV_PCM_FMTBIT_S24_LE |
+++				    SNDRV_PCM_FMTBIT_S32_LE),
+++		},
+++		.ops = &rk3528_dai_ops,
+++	},
+++};
+++
+++static int rk3528_codec_probe(struct snd_soc_component *component)
+++{
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	rk3528->component = component;
+++	rk3528_codec_reset(component);
+++	rk3528_codec_dlp_up(rk3528);
+++	rk3528_codec_prepare(rk3528);
+++	regcache_cache_only(rk3528->regmap, false);
+++	regcache_sync(rk3528->regmap);
+++
+++	return 0;
+++}
+++
+++static void rk3528_codec_remove(struct snd_soc_component *component)
+++{
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	rk3528_codec_pa_ctrl(rk3528, false);
+++	rk3528_codec_power_off(rk3528);
+++	regcache_cache_only(rk3528->regmap, false);
+++	regcache_sync(rk3528->regmap);
+++}
+++
+++static int rk3528_codec_suspend(struct snd_soc_component *component)
+++{
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++
+++	rk3528_codec_dlp_down(rk3528);
+++	regcache_cache_only(rk3528->regmap, true);
+++	clk_disable_unprepare(rk3528->mclk);
+++	clk_disable_unprepare(rk3528->pclk);
+++
+++	return 0;
+++}
+++
+++static int rk3528_codec_resume(struct snd_soc_component *component)
+++{
+++	struct rk3528_codec_priv *rk3528 = snd_soc_component_get_drvdata(component);
+++	int ret = 0;
+++
+++	ret = clk_prepare_enable(rk3528->pclk);
+++	if (ret < 0) {
+++		dev_err(rk3528->plat_dev,
+++			"Failed to enable acodec pclk: %d\n", ret);
+++		goto pclk_error;
+++	}
+++
+++	ret = clk_prepare_enable(rk3528->mclk);
+++	if (ret < 0) {
+++		dev_err(rk3528->plat_dev,
+++			"Failed to enable acodec mclk: %d\n", ret);
+++		goto mclk_error;
+++	}
+++
+++	regcache_cache_only(rk3528->regmap, false);
+++	ret = regcache_sync(rk3528->regmap);
+++	if (ret)
+++		goto reg_error;
+++
+++	rk3528_codec_dlp_up(rk3528);
+++
+++	return 0;
+++reg_error:
+++	clk_disable_unprepare(rk3528->mclk);
+++mclk_error:
+++	clk_disable_unprepare(rk3528->pclk);
+++pclk_error:
+++	return ret;
+++}
+++
+++static const DECLARE_TLV_DB_SCALE(rk3528_codec_dac_lineout_gain_tlv,
+++				  -3900, 150, 600);
+++
+++static const DECLARE_TLV_DB_SCALE(rk3528_codec_dac_dig_gain_tlv,
+++				  -11250, 50, 0);
+++
+++static const struct snd_kcontrol_new rk3528_codec_dapm_controls[] = {
+++	/* DAC digital gain: 0xe1 = 0 dB, 0.5 dB/step, up to +15 dB */
+++	SOC_SINGLE_TLV("DAC Digital Volume", ACODEC_DIG06,
+++		       ACODEC_DAC_DIG_GAIN_SHIT, 0xff, 0,
+++		       rk3528_codec_dac_dig_gain_tlv),
+++	/* DAC LINEOUT */
+++	SOC_SINGLE_RANGE_TLV("DAC LEFT LINEOUT Volume",
+++			     ACODEC_ANA0B,
+++			     ACODEC_LINEOUT_L_GAIN_SHIFT,
+++			     ACODEC_DAC_LINEOUT_GAIN_MIN,
+++			     ACODEC_DAC_LINEOUT_GAIN_MAX,
+++			     0, rk3528_codec_dac_lineout_gain_tlv),
+++	SOC_SINGLE_RANGE_TLV("DAC RIGHT LINEOUT Volume",
+++			     ACODEC_ANA0F,
+++			     ACODEC_LINEOUT_R_GAIN_SHIFT,
+++			     ACODEC_DAC_LINEOUT_GAIN_MIN,
+++			     ACODEC_DAC_LINEOUT_GAIN_MAX,
+++			     0, rk3528_codec_dac_lineout_gain_tlv),
+++};
+++
+++static const struct snd_soc_component_driver soc_codec_dev_rk3528 = {
+++	.probe = rk3528_codec_probe,
+++	.remove = rk3528_codec_remove,
+++	.suspend = rk3528_codec_suspend,
+++	.resume = rk3528_codec_resume,
+++	.controls = rk3528_codec_dapm_controls,
+++	.num_controls = ARRAY_SIZE(rk3528_codec_dapm_controls),
+++};
+++
+++/* Set the default value or reset value */
+++static const struct reg_default rk3528_codec_reg_defaults[] = {
+++	{ ACODEC_DIG00, 0x71 },
+++	{ ACODEC_DIG03, 0x53 },
+++	{ ACODEC_DIG07, 0x03 },
+++	{ ACODEC_DIG08, 0xc3 },
+++	{ ACODEC_DIG09, 0x28 },
+++	{ ACODEC_DIG0A, 0x1 },
+++	{ ACODEC_DIG0B, 0x80 },
+++	{ ACODEC_DIG0D, 0xc3 },
+++	{ ACODEC_DIG0E, 0xc3 },
+++	{ ACODEC_DIG10, 0xf1 },
+++	{ ACODEC_DIG11, 0xf1 },
+++	{ ACODEC_ANA02, 0x77 },
+++	{ ACODEC_ANA08, 0x20 },
+++	{ ACODEC_ANA0A, 0x8 },
+++	{ ACODEC_ANA0C, 0x20 },
+++	{ ACODEC_ANA0E, 0x8 },
+++};
+++
+++static bool rk3528_codec_volatile_reg(struct device *dev, unsigned int reg)
+++{
+++	switch (reg) {
+++	case ACODEC_DIG00:
+++		return true;
+++	default:
+++		return false;
+++	}
+++	return true;
+++}
+++
+++static const struct regmap_config rk3528_codec_regmap_config = {
+++	.reg_bits = 32,
+++	.reg_stride = 4,
+++	.val_bits = 32,
+++	.max_register = ACODEC_REG_MAX,
+++	.volatile_reg = rk3528_codec_volatile_reg,
+++	.reg_defaults = rk3528_codec_reg_defaults,
+++	.num_reg_defaults = ARRAY_SIZE(rk3528_codec_reg_defaults),
+++	.cache_type = REGCACHE_FLAT,
+++};
+++
+++static const struct of_device_id rk3528_codec_of_match[] = {
+++	{ .compatible = "rockchip,rk3528-codec", },
+++	{},
+++};
+++
+++MODULE_DEVICE_TABLE(of, rk3528_codec_of_match);
+++
+++static int rk3528_platform_probe(struct platform_device *pdev)
+++{
+++	struct device_node *np = pdev->dev.of_node;
+++	struct rk3528_codec_priv *rk3528;
+++	struct resource *res;
+++	void __iomem *base;
+++	int ret;
+++
+++	rk3528 = devm_kzalloc(&pdev->dev, sizeof(*rk3528), GFP_KERNEL);
+++	if (!rk3528)
+++		return -ENOMEM;
+++
+++	rk3528->plat_dev = &pdev->dev;
+++	rk3528->reset = devm_reset_control_get_optional_exclusive(&pdev->dev, "acodec");
+++	if (IS_ERR(rk3528->reset))
+++		return PTR_ERR(rk3528->reset);
+++
+++	rk3528->pa_ctl_gpio = devm_gpiod_get_optional(&pdev->dev, "pa-ctl",
+++						       GPIOD_OUT_LOW);
+++	if (IS_ERR(rk3528->pa_ctl_gpio)) {
+++		dev_err(&pdev->dev, "Unable to claim gpio pa-ctl\n");
+++		return PTR_ERR(rk3528->pa_ctl_gpio);
+++	}
+++
+++	if (rk3528->pa_ctl_gpio)
+++		of_property_read_u32(np, "pa-ctl-delay-ms",
+++				     &rk3528->pa_ctl_delay_ms);
+++
+++	dev_info(&pdev->dev, "%s pa_ctl_gpio and pa_ctl_delay_ms: %d\n",
+++		rk3528->pa_ctl_gpio ? "Use" : "No use",
+++		rk3528->pa_ctl_delay_ms);
+++
+++	/* Close external PA during startup. */
+++	rk3528_codec_pa_ctrl(rk3528, false);
+++
+++	/* Devres unregisters the component before disabling its register clocks. */
+++	rk3528->pclk = devm_clk_get_enabled(&pdev->dev, "pclk");
+++	if (IS_ERR(rk3528->pclk))
+++		return dev_err_probe(&pdev->dev, PTR_ERR(rk3528->pclk),
+++				     "Can't enable acodec pclk\n");
+++	rk3528->mclk = devm_clk_get_enabled(&pdev->dev, "mclk");
+++	if (IS_ERR(rk3528->mclk))
+++		return dev_err_probe(&pdev->dev, PTR_ERR(rk3528->mclk),
+++				     "Can't enable acodec mclk\n");
+++
+++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+++	base = devm_ioremap_resource(&pdev->dev, res);
+++	if (IS_ERR(base)) {
+++		ret = PTR_ERR(base);
+++		dev_err(&pdev->dev, "Failed to ioremap resource\n");
+++		return ret;
+++	}
+++
+++	rk3528->regmap = devm_regmap_init_mmio(&pdev->dev, base,
+++					       &rk3528_codec_regmap_config);
+++	if (IS_ERR(rk3528->regmap)) {
+++		ret = PTR_ERR(rk3528->regmap);
+++		dev_err(&pdev->dev, "Failed to regmap mmio\n");
+++		return ret;
+++	}
+++
+++	platform_set_drvdata(pdev, rk3528);
+++	ret = devm_snd_soc_register_component(&pdev->dev, &soc_codec_dev_rk3528,
+++					      rk3528_dai, ARRAY_SIZE(rk3528_dai));
+++	if (ret < 0) {
+++		dev_err(&pdev->dev, "Failed to register codec: %d\n", ret);
+++		return ret;
+++	}
+++
+++	return ret;
+++
+++}
+++
+++static struct platform_driver rk3528_codec_driver = {
+++	.driver = {
+++		   .name = CODEC_DRV_NAME,
+++		   .of_match_table = of_match_ptr(rk3528_codec_of_match),
+++	},
+++	.probe = rk3528_platform_probe,
+++};
+++module_platform_driver(rk3528_codec_driver);
+++
+++MODULE_DESCRIPTION("ASoC rk3528 Codec Driver");
+++MODULE_AUTHOR("Jason Zhu <jason.zhu@rock-chips.com>");
+++MODULE_LICENSE("GPL");
++--- /dev/null
+++++ b/sound/soc/codecs/rk3528_codec.h
++@@ -0,0 +1,236 @@
+++/*
+++ * W132D backport note
+++ *
+++ * Source: armbian/linux-rockchip @ rk-6.1-rkr5, sound/soc/codecs/rk3528_codec.h
+++ * Changes: Linux 6.1 -> 7.1.10 API adaptation only. Register sequences,
+++ * timings, and defaults are unchanged.
+++ */
+++/* SPDX-License-Identifier: GPL-2.0+ */
+++/*
+++ * rk3528_codec.h - Rockchip RK3528 SoC Codec Driver
+++ *
+++ * Copyright (C) 2022 Rockchip Electronics Co., Ltd.
+++ */
+++
+++#ifndef __RK3528_CODEC_H__
+++#define __RK3528_CODEC_H__
+++
+++#define ACODEC_DIG00			0x00 /* REG 0x00 */
+++#define ACODEC_DIG01			0x04 /* REG 0x01 */
+++#define ACODEC_DIG02			0x08 /* REG 0x02 */
+++#define ACODEC_DIG03			0x0c /* REG 0x03 */
+++#define ACODEC_DIG04			0x10 /* REG 0x04 */
+++#define ACODEC_DIG05			0x14 /* REG 0x05 */
+++#define ACODEC_DIG06			0x18 /* REG 0x06 */
+++#define ACODEC_DIG07			0x1c /* REG 0x07 */
+++#define ACODEC_DIG08			0x20 /* REG 0x08 */
+++#define ACODEC_DIG09			0x24 /* REG 0x09 */
+++#define ACODEC_DIG0A			0x28 /* REG 0x0a */
+++#define ACODEC_DIG0B			0x2c /* REG 0x0b */
+++#define ACODEC_DIG0D			0x34 /* REG 0x0d */
+++#define ACODEC_DIG0E			0x38 /* REG 0x0e */
+++#define ACODEC_DIG10			0x40 /* REG 0x10 */
+++#define ACODEC_DIG11			0x44 /* REG 0x11 */
+++
+++#define ACODEC_ANA00			0x80 /* REG 0x20 */
+++#define ACODEC_ANA01			0x84 /* REG 0x21 */
+++#define ACODEC_ANA02			0x88 /* REG 0x22 */
+++#define ACODEC_ANA08			0xa0 /* REG 0x28 */
+++#define ACODEC_ANA09			0xa4 /* REG 0x29 */
+++#define ACODEC_ANA0A			0xa8 /* REG 0x2a */
+++#define ACODEC_ANA0B			0xac /* REG 0x2b */
+++#define ACODEC_ANA0C			0xb0 /* REG 0x2c */
+++#define ACODEC_ANA0D			0xb4 /* REG 0x2d */
+++#define ACODEC_ANA0E			0xb8 /* REG 0x2e */
+++#define ACODEC_ANA0F			0xbc /* REG 0x2f */
+++
+++#define ACODEC_REG_MAX			ACODEC_ANA0F
+++
+++/* ACODEC_DIG00 */
+++#define ACODEC_DAC_RST_MASK		(0x1 << 4)
+++#define ACODEC_DAC_RST_P		(0x1 << 4)
+++#define ACODEC_DAC_RST_N		(0x0 << 4)
+++#define ACODEC_REG_BIST_EN		(0x1 << 1)
+++#define ACODEC_SYS_RST_MASK		(0x1 << 0)
+++#define ACODEC_SYS_RST_P		(0x1 << 0)
+++#define ACODEC_SYS_RST_N		(0x0 << 0)
+++
+++/* ACODEC_DIG01 */
+++#define ACODEC_DAC_I2S_WL_SHIFT		4
+++#define ACODEC_DAC_I2S_WL_MASK		(0x3 << ACODEC_DAC_I2S_WL_SHIFT)
+++#define ACODEC_DAC_I2S_32B		(0x3 << ACODEC_DAC_I2S_WL_SHIFT)
+++#define ACODEC_DAC_I2S_24B		(0x2 << ACODEC_DAC_I2S_WL_SHIFT)
+++#define ACODEC_DAC_I2S_20B		(0x1 << ACODEC_DAC_I2S_WL_SHIFT)
+++#define ACODEC_DAC_I2S_16B		(0x0 << ACODEC_DAC_I2S_WL_SHIFT)
+++#define ACODEC_DAC_I2S_FMT_SHIFT	2
+++#define ACODEC_DAC_I2S_FMT_MASK		(0x3 << ACODEC_DAC_I2S_FMT_SHIFT)
+++#define ACODEC_DAC_I2S_I2S		(0x2 << ACODEC_DAC_I2S_FMT_SHIFT)
+++#define ACODEC_DAC_I2S_LJM		(0x1 << ACODEC_DAC_I2S_FMT_SHIFT)
+++
+++/* ACODEC_DIG02 */
+++#define ACODEC_DAC_I2S_LRP_MASK		(0x1 << 7)
+++#define ACODEC_DAC_I2S_LRP_REVSL	(0x1 << 7)
+++#define ACODEC_DAC_I2S_LRP_NORMAL	(0x0 << 7)
+++#define ACODEC_DAC_I2S_LR_SWAP		(0x1 << 6)
+++#define ACODEC_DAC_I2S_MST_FUNC_MASK	(0x1 << 5)
+++#define ACODEC_DAC_I2S_MST_FUNC_MASTER	(0x1 << 5)
+++#define ACODEC_DAC_I2S_MST_FUNC_SLAVE	(0x0 << 5)
+++#define ACODEC_DAC_I2S_MST_IO_MASK	(0x1 << 4)
+++#define ACODEC_DAC_I2S_MST_IO_MASTER	(0x1 << 4)
+++#define ACODEC_DAC_I2S_MST_IO_SLAVE	(0x0 << 4)
+++#define ACODEC_DAC_I2S_RST_MASK		(0x1 << 0)
+++#define ACODEC_DAC_I2S_RST_P		(0x1 << 0)
+++#define ACODEC_DAC_I2S_RST_N		(0x0 << 0)
+++
+++/* ACODEC_DIG03 */
+++#define ACODEC_DAC_MUTE_EN		(0x1 << 7)
+++#define ACODEC_DAC_MUTE_SR_SHIFT	4
+++#define ACODEC_DAC_MUTE_SR_MASK		(0x7 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_96K		(0x7 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_88K2		(0x6 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_48K		(0x5 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_44K1		(0x4 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_32K		(0x3 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_24K		(0x2 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_16K		(0x1 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DAC_MUTE_SR_8K		(0x0 << ACODEC_DAC_MUTE_SR_SHIFT)
+++#define ACODEC_DA_EN			(0x1 << 3)
+++#define ACODEC_DITHER_EN		(0x1 << 2)
+++#define ACODEC_DITHER_LEVEL		(0x1 << 1)
+++#define ACODEC_DITHER_SIGN		(0x1 << 0)
+++
+++/* ACODEC_DIG04 */
+++#define ACODEC_DAC_DEEMP_SEL_MASK	0x3
+++#define ACODEC_DAC_DEEMP_48K		0x3
+++#define ACODEC_DAC_DEEMP_44K1		0x2
+++#define ACODEC_DAC_DEEMP_32K		0x1
+++#define ACODEC_DAC_DEEMP_DIS		0x0
+++
+++/* ACODEC_DIG05 */
+++#define ACODEC_DAC_R_BIST_SEL_SHIFT	6
+++#define ACODEC_DAC_R_BIST_SEL_MASK	(0x3 << ACODEC_DAC_R_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_R_BIST_SEL_L		(0x2 << ACODEC_DAC_R_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_R_BIST_SEL_SINE	(0x1 << ACODEC_DAC_R_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_R_BIST_SEL_R		(0x0 << ACODEC_DAC_R_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_R_MUTE		(0x1 << 4)
+++#define ACODEC_DAC_L_BIST_SEL_SHIFT	2
+++#define ACODEC_DAC_L_BIST_SEL_MASK	(0x3 << ACODEC_DAC_L_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_L_BIST_SEL_R		(0x2 << ACODEC_DAC_L_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_L_BIST_SEL_SINE	(0x1 << ACODEC_DAC_L_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_L_BIST_SEL_L		(0x0 << ACODEC_DAC_L_BIST_SEL_SHIFT)
+++#define ACODEC_DAC_J_MUTE		(0x1 << 0)
+++
+++/* ACODEC_DIG06 */
+++#define ACODEC_DAC_DIG_GAIN_SHIT	0
+++#define ACODEC_DAC_DIG_GAIN_MASK	(0xff << ACODEC_DAC_DIG_GAIN_SHIT)
+++/*  0.5dB every step , 1: -121dB, 255: 6dB */
+++#define ACODEC_DAC_DIG_GAIN(x)		((x) & ACODEC_DAC_DIG_GAIN_MASK)
+++#define ACODEC_DAC_DIG_0DB		0xe1
+++
+++/* ACODEC_ANA00 */
+++#define ACODEC_IBIAS_DAC_MASK		(0x1 << 1)
+++#define ACODEC_IBIAS_DAC_EN		(0x1 << 1)
+++#define ACODEC_IBIAS_DAC_DIS		(0x0 << 1)
+++#define ACODEC_VREF_MASK		(0x1 << 0)
+++#define ACODEC_VREF_EN			(0x1 << 0)
+++#define ACODEC_VREF_DIS			(0x0 << 0)
+++
+++/* ACODEC_ANA01 */
+++#define ACODEC_VREF_SEL_SHIFT		0
+++/* Bit 0 is I0, bit 1 is 2 * I0 ... bit 7 is 128 * I0 */
+++#define ACODEC_VREF_SEL_MASK		(0xff << ACODEC_VREF_SEL_SHIFT)
+++#define ACODEC_VREF_SEL(x)		((x) & ACODEC_VREF_SEL_MASK)
+++
+++/* ACODEC_ANA02 */
+++#define ACODEC_IBIAS_DAC_SEL_SHIFT	0
+++/* Ibias_DAC = I0 * (BIT[3]*8+BIT[2]*4+BIT[1]*2+BIT[0]+1) */
+++#define ACODEC_IBIAS_DAC_SEL		(0xf << ACODEC_IBIAS_DAC_SEL_SHIFT)
+++
+++/* ACODEC_ANA08 */
+++#define ACODEC_DAC_L_POP_CTRL_SHIFT	5
+++#define ACODEC_DAC_L_POP_CTRL_MASK	(0x3 << ACODEC_DAC_L_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_L_POP_CTRL_ON	(0x1 << ACODEC_DAC_L_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_L_POP_CTRL_OFF	(0x0 << ACODEC_DAC_L_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_L_INIT_MASK		(0x1 << 4)
+++#define ACODEC_DAC_L_WORK		(0x1 << 4)
+++#define ACODEC_DAC_L_INIT		(0x0 << 4)
+++#define ACODEC_DAC_L_VREF_MASK		(0x1 << 3)
+++#define ACODEC_DAC_L_VREF_EN		(0x1 << 3)
+++#define ACODEC_DAC_L_VREF_DIS		(0x0 << 3)
+++#define ACODEC_DAC_L_BUF_MASK		(0x1 << 2)
+++#define ACODEC_DAC_L_BUF_EN		(0x1 << 2)
+++#define ACODEC_DAC_L_BUF_DIS		(0x0 << 2)
+++#define ACODEC_DAC_L_CLK_MASK		(0x1 << 1)
+++#define ACODEC_DAC_L_CLK_EN		(0x1 << 1)
+++#define ACODEC_DAC_L_CLK_DIS		(0x0 << 1)
+++#define ACODEC_DAC_L_MASK		(0x1 << 0)
+++#define ACODEC_DAC_L_EN			(0x1 << 0)
+++#define ACODEC_DAC_L_DIS		(0x0 << 0)
+++
+++/* ACODEC_ANA09 */
+++#define ACODEC_LINEOUT_L_MUTE_MASK	(0x1 << 5)
+++#define ACODEC_LINEOUT_L_WORK		(0x1 << 5)
+++#define ACODEC_LINEOUT_L_MUTE		(0x0 << 5)
+++#define ACODEC_LINEOUT_L_INIT_MASK	(0x1 << 4)
+++#define ACODEC_LINEOUT_L_INIT_WORK	(0x1 << 4)
+++#define ACODEC_LINEOUT_L_INIT		(0x0 << 4)
+++#define ACODEC_LINEOUT_L_MASK		(0x1 << 0)
+++#define ACODEC_LINEOUT_L_EN		(0x1 << 0)
+++#define ACODEC_LINEOUT_L_DIS		(0x0 << 0)
+++
+++/* ACODEC_ANA0A */
+++#define ACODEC_LINEOUT_L_SEL_SHIFT	0
+++#define ACODEC_LINEOUT_L_SEL_MASK	(0xf << ACODEC_LINEOUT_L_SEL_SHIFT)
+++
+++/* ACODEC_ANA0B */
+++#define ACODEC_LINEOUT_L_GAIN_SHIFT	0
+++/* 1.5dB every step. 0: -39dB, 0x1f: 0dB */
+++#define ACODEC_LINEOUT_L_GAIN_MASK	(0x1f << ACODEC_LINEOUT_L_GAIN_SHIFT)
+++
+++/* ACODEC_ANA0C */
+++#define ACODEC_DAC_R_POP_CTRL_SHIFT	5
+++#define ACODEC_DAC_R_POP_CTRL_MASK	(0x3 << ACODEC_DAC_R_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_R_POP_CTRL_ON	(0x1 << ACODEC_DAC_R_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_R_POP_CTRL_OFF	(0x0 << ACODEC_DAC_R_POP_CTRL_SHIFT)
+++#define ACODEC_DAC_R_INIT_MASK		(0x1 << 4)
+++#define ACODEC_DAC_R_WORK		(0x1 << 4)
+++#define ACODEC_DAC_R_INIT		(0x0 << 4)
+++#define ACODEC_DAC_R_VREF_MASK		(0x1 << 3)
+++#define ACODEC_DAC_R_VREF_EN		(0x1 << 3)
+++#define ACODEC_DAC_R_VREF_DIS		(0x0 << 3)
+++#define ACODEC_DAC_R_BUF_MASK		(0x1 << 2)
+++#define ACODEC_DAC_R_BUF_EN		(0x1 << 2)
+++#define ACODEC_DAC_R_BUF_DIS		(0x0 << 2)
+++#define ACODEC_DAC_R_CLK_MASK		(0x1 << 1)
+++#define ACODEC_DAC_R_CLK_EN		(0x1 << 1)
+++#define ACODEC_DAC_R_CLK_DIS		(0x0 << 1)
+++#define ACODEC_DAC_R_MASK		(0x1 << 0)
+++#define ACODEC_DAC_R_EN			(0x1 << 0)
+++#define ACODEC_DAC_R_DIS		(0x0 << 0)
+++
+++/* ACODEC_ANA0D */
+++#define ACODEC_LINEOUT_R_MUTE_MASK	(0x1 << 5)
+++#define ACODEC_LINEOUT_R_WORK		(0x1 << 5)
+++#define ACODEC_LINEOUT_R_MUTE		(0x0 << 5)
+++#define ACODEC_LINEOUT_R_INIT_MASK	(0x1 << 4)
+++#define ACODEC_LINEOUT_R_INIT_WORK	(0x1 << 4)
+++#define ACODEC_LINEOUT_R_INIT		(0x0 << 4)
+++#define ACODEC_LINEOUT_R_MASK		(0x1 << 0)
+++#define ACODEC_LINEOUT_R_EN		(0x1 << 0)
+++#define ACODEC_LINEOUT_R_DIS		(0x0 << 0)
+++
+++/* ACODEC_ANA0E */
+++#define ACODEC_LINEOUT_R_SEL_SHIFT	0
+++#define ACODEC_LINEOUT_R_SEL_MASK	(0xf << ACODEC_LINEOUT_L_SEL_SHIFT)
+++
+++/* ACODEC_ANA0F */
+++#define ACODEC_LINEOUT_R_GAIN_SHIFT	0
+++/* 1.5dB every step. 0: -39dB, 0x1f: 0dB */
+++#define ACODEC_LINEOUT_R_GAIN_MASK	(0x1f << ACODEC_LINEOUT_L_GAIN_SHIFT)
+++
+++#define ACODEC_DAC_LINEOUT_GAIN_MAX		0x1e
+++#define ACODEC_DAC_LINEOUT_GAIN_MIN		0
+++#define ACODEC_HIFI				0x0
+++#define ACODEC_DAC_LINEOUT_GAIN_0DB		0x1a
+++
+++#endif /* __RK3528_CODEC_H__ */
+diff --git a/buildroot-external/configs/rk3528_r69max_defconfig b/buildroot-external/configs/rk3528_r69max_defconfig
+index f83563f84..3a9979552 100644
+--- a/buildroot-external/configs/rk3528_r69max_defconfig
++++ b/buildroot-external/configs/rk3528_r69max_defconfig
+@@ -21,7 +21,7 @@ BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+ BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.60"
+ BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+ BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/kernel-arm64-rockchip.config"
+-BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/haos.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/docker.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support-wireless.config"
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/haos.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/docker.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support.config $(BR2_EXTERNAL_HAOS_PATH)/kernel/v6.18.y/device-support-wireless.config $(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/kernel-peripherals.config"
+ BR2_LINUX_KERNEL_LZ4=y
+ BR2_LINUX_KERNEL_DTS_SUPPORT=y
+ BR2_LINUX_KERNEL_CUSTOM_DTS_DIR="$(BR2_EXTERNAL_HAOS_PATH)/board/rockchip/rk3528_r69max/dts"
+@@ -161,3 +161,5 @@ BR2_PACKAGE_OS_AGENT_BOARD="R69MAX"
+ BR2_PACKAGE_RTL88X2BU=y
+ BR2_PACKAGE_HOST_TEMPIO=y
+ BR2_PACKAGE_UDISKS2=y
++BR2_PACKAGE_AIC8800_R69=y
++BR2_PACKAGE_OPENVFD_R69=y
+diff --git a/buildroot-external/package/aic8800-r69/0001-linux-6.18-api.patch b/buildroot-external/package/aic8800-r69/0001-linux-6.18-api.patch
+new file mode 100644
+index 000000000..6f5fc4db0
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/0001-linux-6.18-api.patch
+@@ -0,0 +1,408 @@
++Adapt timers and cfg80211 callbacks to Linux 6.18.
++
++--- a/aic8800_bsp/aic_bsp_driver.c
+++++ b/aic8800_bsp/aic_bsp_driver.c
++@@ -487,7 +487,7 @@
++ }
++ 
++ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++ #endif
++ 
++ #define MD5(x) x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15]
++--- a/aic8800_bsp/aicsdio.c
+++++ b/aic8800_bsp/aicsdio.c
++@@ -1461,7 +1461,7 @@
++ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
++ static void aicwf_sdio_bus_pwrctl(struct timer_list *t)
++ {
++-	struct aic_sdio_dev *sdiodev = from_timer(sdiodev, t, timer);
+++	struct aic_sdio_dev *sdiodev = timer_container_of(sdiodev, t, timer);
++ #else
++ static void aicwf_sdio_bus_pwrctl(ulong data)
++ {
++@@ -1666,7 +1666,7 @@
++ 	spin_lock_bh(&sdiodev->pwrctl_lock);
++ 	if (!duration) {
++ 		if (timer_pending(&sdiodev->timer))
++-			del_timer_sync(&sdiodev->timer);
+++			timer_delete_sync(&sdiodev->timer);
++ 	} else {
++ 		sdiodev->active_duration = duration;
++ 		timeout = msecs_to_jiffies(sdiodev->active_duration);
++--- a/aic8800_btlpm/aic8800_btlpm.c
+++++ b/aic8800_btlpm/aic8800_btlpm.c
++@@ -579,7 +579,7 @@
++ 
++ 	return 0;
++ fail:
++-	del_timer(&rx_timer);
+++	timer_delete(&rx_timer);
++ 	atomic_inc(&open_count);
++ 
++ 	return retval;
++@@ -602,7 +602,7 @@
++ 	/* assert BT_WAKE */
++ 	gpio_set_value(bsi->ext_wake, bsi->ext_wake_assert);
++ 
++-	del_timer(&rx_timer);
+++	timer_delete(&rx_timer);
++ 	clear_bit(BT_PROTO, &flags);
++ 
++ 	if (test_bit(BT_ASLEEP, &flags)) {
++@@ -949,7 +949,7 @@
++ 		if (disable_irq_wake(bsi->host_wake_irq))
++ 			BT_ERR("Couldn't disable hostwake IRQ wakeup mode\n");
++ 		free_irq(bsi->host_wake_irq, &bsi->pdev->dev);
++-		del_timer(&rx_timer);
+++		timer_delete(&rx_timer);
++ 		if (test_bit(BT_ASLEEP, &flags))
++ 			hsuart_power(1);
++ 	}
++--- a/aic8800_btlpm/lpm.c
+++++ b/aic8800_btlpm/lpm.c
++@@ -558,7 +558,7 @@
++ 
++ 	return 0;
++ fail:
++-	del_timer(&rx_timer);
+++	timer_delete(&rx_timer);
++ 	atomic_inc(&open_count);
++ 
++ 	return retval;
++@@ -581,7 +581,7 @@
++ 	/* assert BT_WAKE */
++ 	gpio_set_value(bsi->ext_wake, bsi->ext_wake_assert);
++ 
++-	del_timer(&rx_timer);
+++	timer_delete(&rx_timer);
++ 	clear_bit(BT_PROTO, &flags);
++ 
++ 	if (test_bit(BT_ASLEEP, &flags)) {
++@@ -933,7 +933,7 @@
++ 		if (disable_irq_wake(bsi->host_wake_irq))
++ 			BT_ERR("Couldn't disable hostwake IRQ wakeup mode\n");
++ 		free_irq(bsi->host_wake_irq, &bsi->pdev->dev);
++-		del_timer(&rx_timer);
+++		timer_delete(&rx_timer);
++ 		if (test_bit(BT_ASLEEP, &flags))
++ 			hsuart_power(1);
++ 	}
++--- a/aic8800_fdrv/aic_priv_cmd.c
+++++ b/aic8800_fdrv/aic_priv_cmd.c
++@@ -1522,7 +1522,7 @@
++ 		spin_lock_bh(&rwnx_hw->sdiodev->tm_lock);
++ 		rwnx_hw->sdiodev->tm_start = 0;
++ 		if (timer_pending(&rwnx_hw->sdiodev->tp_ctrl_timer)) {
++-			del_timer_sync(&rwnx_hw->sdiodev->tp_ctrl_timer);
+++			timer_delete_sync(&rwnx_hw->sdiodev->tp_ctrl_timer);
++ 		}
++ 		spin_unlock_bh(&rwnx_hw->sdiodev->tm_lock);
++ 	} else if (command_strtoul(argv[1], NULL, 10) == 1) {
++@@ -1601,7 +1601,7 @@
++ 				spin_lock_bh(&rwnx_hw->sdiodev->tm_lock);
++ 				rwnx_hw->sdiodev->tm_start = 0;
++ 				if (timer_pending(&rwnx_hw->sdiodev->tp_ctrl_timer)) {
++-					del_timer_sync(&rwnx_hw->sdiodev->tp_ctrl_timer);
+++					timer_delete_sync(&rwnx_hw->sdiodev->tp_ctrl_timer);
++ 				}
++ 				spin_unlock_bh(&rwnx_hw->sdiodev->tm_lock);
++ 			} else if (rwnx_hw->sdiodev->set_level == 0) {
++--- a/aic8800_fdrv/aicwf_sdio.c
+++++ b/aic8800_fdrv/aicwf_sdio.c
++@@ -264,7 +264,7 @@
++ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
++ 		struct aic_sdio_dev *sdiodev = (struct aic_sdio_dev *) data;
++ #else
++-		struct aic_sdio_dev *sdiodev = from_timer(sdiodev, t, netif_timer);
+++		struct aic_sdio_dev *sdiodev = timer_container_of(sdiodev, t, netif_timer);
++ #endif
++ 
++ 	if (!work_pending(&sdiodev->netif_work))
++@@ -318,7 +318,7 @@
++ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
++ 	struct aic_sdio_dev *sdiodev = (struct aic_sdio_dev *) data;
++ #else
++-	struct aic_sdio_dev *sdiodev = from_timer(sdiodev, t, tp_ctrl_timer);
+++	struct aic_sdio_dev *sdiodev = timer_container_of(sdiodev, t, tp_ctrl_timer);
++ #endif
++ 
++ 	if (!work_pending(&sdiodev->tp_ctrl_work))
++@@ -1044,12 +1044,12 @@
++ 	}
++ 
++ #ifdef CONFIG_TEMP_CONTROL
++-	del_timer_sync(&sdiodev->tp_ctrl_timer);
+++	timer_delete_sync(&sdiodev->tp_ctrl_timer);
++ 	cancel_work_sync(&sdiodev->tp_ctrl_work);
++ 
++ 	mod_timer(&sdiodev->tp_ctrl_timer, jiffies + msecs_to_jiffies(TEMP_GET_INTERVAL));
++ 
++-	del_timer_sync(&sdiodev->netif_timer);
+++	timer_delete_sync(&sdiodev->netif_timer);
++ 	cancel_work_sync(&sdiodev->netif_work);
++ #endif
++ 
++@@ -1302,13 +1302,13 @@
++ #ifdef CONFIG_TEMP_CONTROL
++ 		if (timer_pending(&g_rwnx_plat->sdiodev->tp_ctrl_timer)) {
++ 			AICWFDBG(LOGINFO, "%s del tp_ctrl_timer\n", __func__);
++-			del_timer_sync(&g_rwnx_plat->sdiodev->tp_ctrl_timer);
+++			timer_delete_sync(&g_rwnx_plat->sdiodev->tp_ctrl_timer);
++ 		}
++ 		cancel_work_sync(&g_rwnx_plat->sdiodev->tp_ctrl_work);
++ 
++ 		if (timer_pending(&g_rwnx_plat->sdiodev->netif_timer)) {
++ 			AICWFDBG(LOGINFO, "%s del netif_timer\n", __func__);
++-			del_timer_sync(&g_rwnx_plat->sdiodev->netif_timer);
+++			timer_delete_sync(&g_rwnx_plat->sdiodev->netif_timer);
++ 		}
++ 		cancel_work_sync(&g_rwnx_plat->sdiodev->netif_work);
++ #endif
++@@ -2830,7 +2830,7 @@
++ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
++ 	struct aic_sdio_dev *sdiodev = (struct aic_sdio_dev *) data;
++ #else
++-	struct aic_sdio_dev *sdiodev = from_timer(sdiodev, t, timer);
+++	struct aic_sdio_dev *sdiodev = timer_container_of(sdiodev, t, timer);
++ #endif
++ 
++ 	if (sdiodev->bus_if->state == BUS_DOWN_ST) {
++@@ -3027,7 +3027,7 @@
++ 	spin_lock_bh(&sdiodev->pwrctl_lock);
++ 	if (!duration) {
++ 		if (timer_pending(&sdiodev->timer))
++-			del_timer_sync(&sdiodev->timer);
+++			timer_delete_sync(&sdiodev->timer);
++ 	} else {
++ 		sdiodev->active_duration = duration;
++ 		timeout = msecs_to_jiffies(sdiodev->active_duration);
++--- a/aic8800_fdrv/aicwf_tcp_ack.c
+++++ b/aic8800_fdrv/aicwf_tcp_ack.c
++@@ -106,7 +106,7 @@
++ 		drop_msg = NULL;
++ 
++ 		write_seqlock_bh(&ack_m->ack_info[i].seqlock);
++-		del_timer(&ack_m->ack_info[i].timer);
+++		timer_delete(&ack_m->ack_info[i].timer);
++ 		drop_msg = ack_m->ack_info[i].msgbuf;
++ 		ack_m->ack_info[i].msgbuf = NULL;
++ 		write_sequnlock_bh(&ack_m->ack_info[i].seqlock);
++@@ -375,7 +375,7 @@
++ 				//printk("%lx \n",ack_info->msgbuf);
++ 				drop_msg = ack_info->msgbuf;
++ 				ack_info->msgbuf = NULL;
++-				del_timer(&ack_info->timer);
+++				timer_delete(&ack_info->timer);
++ 			}else{
++ 				//printk("msgbuf is NULL \n");
++ 			}
++@@ -409,7 +409,7 @@
++ 				   atomic_read(&ack_m->max_drop_cnt)))) {
++ 			ack_info->drop_cnt = 0;
++ 			ack_info->in_send_msg = new_msgbuf;
++-			del_timer(&ack_info->timer);
+++			timer_delete(&ack_info->timer);
++ 		} else {
++ 			ret = 1;
++ 			ack_info->msgbuf = new_msgbuf;
++@@ -472,7 +472,7 @@
++ 			ack_info->drop_cnt = 0;
++ 			//send_msg = new_msgbuf;
++ 			ack_info->in_send_msg = new_msgbuf;
++-			del_timer(&ack_info->timer);
+++			timer_delete(&ack_info->timer);
++ 		}else{
++ 			ret = 1;
++ 			ack_info->msgbuf = new_msgbuf;
++--- a/aic8800_fdrv/rwnx_main.c
+++++ b/aic8800_fdrv/rwnx_main.c
++@@ -1767,7 +1767,7 @@
++ 	rwnx_vif = (struct rwnx_vif *)data;
++ 	rwnx_hw = rwnx_vif->rwnx_hw;
++ 	#else
++-	rwnx_hw = from_timer(rwnx_hw, t, p2p_alive_timer);
+++	rwnx_hw = timer_container_of(rwnx_hw, t, p2p_alive_timer);
++ 	rwnx_vif = rwnx_hw->p2p_dev_vif;
++ 	#endif
++ 
++@@ -2212,7 +2212,7 @@
++ 	if (rwnx_vif == rwnx_hw->p2p_dev_vif) {
++ 		rwnx_hw->is_p2p_alive = 0;
++ 		if (timer_pending(&rwnx_hw->p2p_alive_timer)) {
++-			del_timer_sync(&rwnx_hw->p2p_alive_timer);
+++			timer_delete_sync(&rwnx_hw->p2p_alive_timer);
++ 		}
++ 
++ 		if (rwnx_vif->up) {
++@@ -3575,7 +3575,7 @@
++ 	rwnx_vif->ap.start = false;
++ 	aicwf_nl_hook_deinit(rwnx_vif->ap.band, rwnx_vif->rwnx_hw->iface_idx);
++ 	if (timer_pending(&rwnx_vif->steer_timer))
++-		del_timer_sync(&rwnx_vif->steer_timer);
+++		timer_delete_sync(&rwnx_vif->steer_timer);
++ 	cancel_work_sync(&rwnx_vif->steer_work);
++ #if 0
++ 	flush_workqueue(rwnx_vif->rsp_wq);
++@@ -3727,7 +3727,7 @@
++  *	have changed. The actual parameter values are available in
++  *	struct wiphy. If returning an error, no value should be changed.
++  */
++-static int rwnx_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
+++static int rwnx_cfg80211_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
++ {
++ 	return 0;
++ }
++@@ -3741,7 +3741,7 @@
++  *	(as advertised by the nl80211 feature flag.)
++  */
++ static int rwnx_cfg80211_set_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev,
++-									  enum nl80211_tx_power_setting type, int mbm)
+++									  int link_id, enum nl80211_tx_power_setting type, int mbm)
++ {
++ 	struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
++ 	struct rwnx_vif *vif;
++@@ -5560,6 +5560,12 @@
++ 	return 0;
++ }
++ 
+++static int rwnx_set_monitor_channel(struct wiphy *wiphy, struct net_device *dev,
+++				    struct cfg80211_chan_def *chandef)
+++{
+++	return rwnx_cfg80211_set_monitor_channel(wiphy, chandef);
+++}
+++
++ static struct cfg80211_ops rwnx_cfg80211_ops = {
++ 	.add_virtual_intf = rwnx_cfg80211_add_iface,
++ 	.del_virtual_intf = rwnx_cfg80211_del_iface,
++@@ -5581,7 +5587,7 @@
++ 	.start_ap = rwnx_cfg80211_start_ap,
++ 	.change_beacon = rwnx_cfg80211_change_beacon,
++ 	.stop_ap = rwnx_cfg80211_stop_ap,
++-	.set_monitor_channel = rwnx_cfg80211_set_monitor_channel,
+++	.set_monitor_channel = rwnx_set_monitor_channel,
++ 	.probe_client = rwnx_cfg80211_probe_client,
++ //	.mgmt_frame_register = rwnx_cfg80211_mgmt_frame_register,
++ 	.set_wiphy_params = rwnx_cfg80211_set_wiphy_params,
++@@ -5941,7 +5947,7 @@
++ 	rwnx_vif = (struct rwnx_vif *)data;
++ 	rwnx_hw = rwnx_vif->rwnx_hw;
++ #else
++-	rwnx_hw = from_timer(rwnx_hw, t, pwrloss_timer);
+++	rwnx_hw = timer_container_of(rwnx_hw, t, pwrloss_timer);
++ #endif
++ 	if (!work_pending(&rwnx_hw->pwrloss_work))
++ 		schedule_work(&rwnx_hw->pwrloss_work);
++@@ -6532,7 +6538,7 @@
++ 
++ #ifdef CONFIG_DYNAMIC_PWR
++ 	if(timer_pending(&rwnx_hw->pwrloss_timer)){
++-		del_timer_sync(&rwnx_hw->pwrloss_timer);}
+++		timer_delete_sync(&rwnx_hw->pwrloss_timer);}
++ 	cancel_work_sync(&rwnx_hw->pwrloss_work);
++ #endif
++ 
++@@ -6541,7 +6547,7 @@
++ 		list_for_each_entry(defrag_ctrl, &rwnx_hw->defrag_list, list) {
++ 			list_del_init(&defrag_ctrl->list);
++ 			if (timer_pending(&defrag_ctrl->defrag_timer))
++-				del_timer_sync(&defrag_ctrl->defrag_timer);
+++				timer_delete_sync(&defrag_ctrl->defrag_timer);
++ 			dev_kfree_skb(defrag_ctrl->skb);
++ 			kfree(defrag_ctrl);
++ 		}
++@@ -6673,7 +6679,7 @@
++ 
++ 
++ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++ #endif
++ 
++ module_init(rwnx_mod_init);
++--- a/aic8800_fdrv/rwnx_platform.c
+++++ b/aic8800_fdrv/rwnx_platform.c
++@@ -534,7 +534,7 @@
++ #endif
++ 
++ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+++MODULE_IMPORT_NS("VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver");
++ #endif
++ 
++ #if 0
++--- a/aic8800_fdrv/rwnx_rx.c
+++++ b/aic8800_fdrv/rwnx_rx.c
++@@ -1694,7 +1694,7 @@
++ 	preorder_ctrl->enable = false;
++ 	spin_unlock_irqrestore(&preorder_ctrl->reord_list_lock, flags);
++ 	if (timer_pending(&preorder_ctrl->reord_timer))
++-		ret = del_timer_sync(&preorder_ctrl->reord_timer);
+++		ret = timer_delete_sync(&preorder_ctrl->reord_timer);
++ 	cancel_work_sync(&preorder_ctrl->reord_timer_work);
++ 
++ 	return 0;
++@@ -1719,7 +1719,7 @@
++ 		if(preorder_ctrl->enable){
++ 			preorder_ctrl->enable = false;
++ 			if (timer_pending(&preorder_ctrl->reord_timer)) {
++-				ret = del_timer_sync(&preorder_ctrl->reord_timer);
+++				ret = timer_delete_sync(&preorder_ctrl->reord_timer);
++ 			}
++ 			cancel_work_sync(&preorder_ctrl->reord_timer_work);
++ 		}
++@@ -1967,7 +1967,7 @@
++ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
++ 	struct reord_ctrl *preorder_ctrl = (struct reord_ctrl *)data;
++ #else
++-	struct reord_ctrl *preorder_ctrl = from_timer(preorder_ctrl, t, reord_timer);
+++	struct reord_ctrl *preorder_ctrl = timer_container_of(preorder_ctrl, t, reord_timer);
++ #endif
++ 
++ #if 0 //AIDEN
++@@ -2119,7 +2119,7 @@
++ 		}
++ 	} else {
++ 	if (timer_pending(&preorder_ctrl->reord_timer)) {
++-			ret = del_timer(&preorder_ctrl->reord_timer);
+++			ret = timer_delete(&preorder_ctrl->reord_timer);
++ 	}
++ 	}
++ 	
++@@ -2222,7 +2222,7 @@
++ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
++ 	defrag_ctrl = (struct defrag_ctrl_info *)data;
++ #else
++-	defrag_ctrl = from_timer(defrag_ctrl, t, defrag_timer);
+++	defrag_ctrl = timer_container_of(defrag_ctrl, t, defrag_timer);
++ #endif
++ 
++ 	printk("%s:%p\r\n", __func__, defrag_ctrl);
++@@ -2470,7 +2470,7 @@
++ #ifdef CONFIG_GKI
++ 			rwnx_cfg80211_rx_spurious_frame(rwnx_vif->ndev, hdr->addr2, GFP_ATOMIC);
++ #else
++-            cfg80211_rx_spurious_frame(rwnx_vif->ndev, hdr->addr2, GFP_ATOMIC);
+++            cfg80211_rx_spurious_frame(rwnx_vif->ndev, hdr->addr2, -1, GFP_ATOMIC);
++ #endif
++ 		}
++ 		goto end;
++@@ -2789,7 +2789,7 @@
++ 							skb_tmp = defrag_info->skb;
++ 							list_del_init(&defrag_info->list);
++ 							if (timer_pending(&defrag_info->defrag_timer)) {
++-								ret = del_timer(&defrag_info->defrag_timer);
+++								ret = timer_delete(&defrag_info->defrag_timer);
++ 							}
++ 							kfree(defrag_info);
++ 							spin_unlock_bh(&rwnx_hw->defrag_lock);
++@@ -2846,7 +2846,7 @@
++ 													   sta->mac_addr, GFP_ATOMIC);
++ #else
++                     cfg80211_rx_unexpected_4addr_frame(rwnx_vif->ndev,
++-                                                       sta->mac_addr, GFP_ATOMIC);
+++                                                       sta->mac_addr, -1, GFP_ATOMIC);
++ #endif
++ 				}
++ 			}
+diff --git a/buildroot-external/package/aic8800-r69/0002-linux-6.18-wakeup-source.patch b/buildroot-external/package/aic8800-r69/0002-linux-6.18-wakeup-source.patch
+new file mode 100644
+index 000000000..41bffac5e
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/0002-linux-6.18-wakeup-source.patch
+@@ -0,0 +1,28 @@
++Use the public wakeup source registration API.
++
++--- a/aic8800_fdrv/rwnx_wakelock.c
+++++ b/aic8800_fdrv/rwnx_wakelock.c
++@@ -11,18 +11,16 @@
++ 
++ struct wakeup_source *rwnx_wakeup_init(const char *name)
++ {
++-	struct wakeup_source *ws;
++-	ws = wakeup_source_create(name);
++-	wakeup_source_add(ws);
++-	return ws;
+++	return wakeup_source_register(NULL, name);
++ }
++ 
++ void rwnx_wakeup_deinit(struct wakeup_source *ws)
++ {
++-	if (ws && ws->active)
+++	if (!ws)
+++		return;
+++	if (ws->active)
++ 		__pm_relax(ws);
++-	wakeup_source_remove(ws);
++-	wakeup_source_destroy(ws);
+++	wakeup_source_unregister(ws);
++ }
++ 
++ struct wakeup_source *rwnx_wakeup_register(struct device *dev, const char *name)
+diff --git a/buildroot-external/package/aic8800-r69/Config.in b/buildroot-external/package/aic8800-r69/Config.in
+new file mode 100644
+index 000000000..7724a30d6
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/Config.in
+@@ -0,0 +1,3 @@
++config BR2_PACKAGE_AIC8800_R69
++	bool "R69MAX AIC8800D80 SDIO Wi-Fi"
++	depends on BR2_LINUX_KERNEL
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69.hash b/buildroot-external/package/aic8800-r69/aic8800-r69.hash
+new file mode 100644
+index 000000000..57ff81ba8
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69.hash
+@@ -0,0 +1 @@
++sha256  56312fda9b4be6b0c0737907bb9a412ca601ea6ea2c6ad3d8f5f960a7b44f5de  aic8800-r69-17b18a83234641f792113ebe5ccbdfef9799d702.tar.gz
+diff --git a/buildroot-external/package/aic8800-r69/aic8800-r69.mk b/buildroot-external/package/aic8800-r69/aic8800-r69.mk
+new file mode 100644
+index 000000000..f2f8d4629
+--- /dev/null
++++ b/buildroot-external/package/aic8800-r69/aic8800-r69.mk
+@@ -0,0 +1,13 @@
++AIC8800_R69_VERSION = 17b18a83234641f792113ebe5ccbdfef9799d702
++AIC8800_R69_SITE = $(call github,friendlyarm,aic8800,$(AIC8800_R69_VERSION))
++AIC8800_R69_MODULE_MAKE_OPTS = CONFIG_AIC8800_BTLPM_SUPPORT=n CONFIG_RESV_MEM_SUPPORT=n
++
++define AIC8800_R69_INSTALL_TARGET_CMDS
++	$(INSTALL) -d $(TARGET_DIR)/lib/firmware/aic
++	$(INSTALL) -m 0644 $(@D)/fw/aic8800D80/* $(TARGET_DIR)/lib/firmware/aic/
++	$(INSTALL) -d $(TARGET_DIR)/usr/lib/modules-load.d
++	printf '%s\n' aic8800_bsp aic8800_fdrv > $(TARGET_DIR)/usr/lib/modules-load.d/aic8800-r69.conf
++endef
++
++$(eval $(kernel-module))
++$(eval $(generic-package))
+diff --git a/buildroot-external/package/openvfd-r69/Config.in b/buildroot-external/package/openvfd-r69/Config.in
+new file mode 100644
+index 000000000..0cf0907f1
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/Config.in
+@@ -0,0 +1,3 @@
++config BR2_PACKAGE_OPENVFD_R69
++	bool "R69MAX OpenVFD"
++	depends on BR2_LINUX_KERNEL
+diff --git a/buildroot-external/package/openvfd-r69/openvfd-icons b/buildroot-external/package/openvfd-r69/openvfd-icons
+new file mode 100644
+index 000000000..adf3db0dc
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/openvfd-icons
+@@ -0,0 +1,32 @@
++#!/bin/sh
++set -eu
++
++for path in /sys/class/leds/openvfd/led_on; do
++    if [ -w "$path" ]; then
++        panel=${path%/*}
++        break
++    fi
++done
++: "${panel:?OpenVFD LED interface unavailable}"
++
++update_icon() {
++    if [ "$2" = 1 ]; then
++        printf '%s\n' "$1" > "$panel/led_on"
++    else
++        printf '%s\n' "$1" > "$panel/led_off"
++    fi
++}
++
++while :; do
++    eth=$(cat /sys/class/net/end0/carrier 2>/dev/null || true)
++    update_icon eth "$eth"
++    wifi=0
++    for net in /sys/class/net/*; do
++        if [ -d "$net/wireless" ] && [ "$(cat "$net/carrier" 2>/dev/null || true)" = 1 ]; then
++            wifi=1
++            break
++        fi
++    done
++    update_icon wifi "$wifi"
++    sleep 2
++done
+diff --git a/buildroot-external/package/openvfd-r69/openvfd-icons.service b/buildroot-external/package/openvfd-r69/openvfd-icons.service
+new file mode 100644
+index 000000000..940a2f160
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/openvfd-icons.service
+@@ -0,0 +1,12 @@
++[Unit]
++Description=OpenVFD network icons
++After=openvfd.service
++Requires=openvfd.service
++
++[Service]
++ExecStart=/usr/libexec/openvfd-icons
++Restart=on-failure
++RestartSec=3
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/buildroot-external/package/openvfd-r69/openvfd-r69.hash b/buildroot-external/package/openvfd-r69/openvfd-r69.hash
+new file mode 100644
+index 000000000..1905bc823
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/openvfd-r69.hash
+@@ -0,0 +1,2 @@
++# SHA-256 of cached source archive
++sha256  24f8a8a36ae03d0e212af8445dd34763052fbf7ed883c1650e70386618f575e9  openvfd-r69-775bdf8c0f6e959a6e9de043ee6838fe947994c6.tar.gz
+diff --git a/buildroot-external/package/openvfd-r69/openvfd-r69.mk b/buildroot-external/package/openvfd-r69/openvfd-r69.mk
+new file mode 100644
+index 000000000..7b59729e6
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/openvfd-r69.mk
+@@ -0,0 +1,23 @@
++OPENVFD_R69_VERSION = 775bdf8c0f6e959a6e9de043ee6838fe947994c6
++OPENVFD_R69_SITE = $(call github,Arthur-Liberman,linux_openvfd,$(OPENVFD_R69_VERSION))
++OPENVFD_R69_LICENSE = GPL-2.0
++OPENVFD_R69_LICENSE_FILES = LICENSE
++OPENVFD_R69_MODULE_SUBDIRS = driver
++define OPENVFD_R69_BUILD_CMDS
++	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(TARGET_CONFIGURE_OPTS) OpenVFDService
++endef
++
++define OPENVFD_R69_INSTALL_TARGET_CMDS
++	$(INSTALL) -D -m 0755 $(@D)/OpenVFDService $(TARGET_DIR)/usr/bin/OpenVFDService
++	$(INSTALL) -D -m 0644 $(OPENVFD_R69_PKGDIR)/openvfd.service $(TARGET_DIR)/usr/lib/systemd/system/openvfd.service
++	$(INSTALL) -d $(TARGET_DIR)/usr/lib/systemd/system/multi-user.target.wants
++	ln -sf ../openvfd.service $(TARGET_DIR)/usr/lib/systemd/system/multi-user.target.wants/openvfd.service
++	$(INSTALL) -D -m 0755 $(OPENVFD_R69_PKGDIR)/openvfd-icons $(TARGET_DIR)/usr/libexec/openvfd-icons
++	$(INSTALL) -D -m 0644 $(OPENVFD_R69_PKGDIR)/openvfd-icons.service $(TARGET_DIR)/usr/lib/systemd/system/openvfd-icons.service
++	ln -sf ../openvfd-icons.service $(TARGET_DIR)/usr/lib/systemd/system/multi-user.target.wants/openvfd-icons.service
++	$(INSTALL) -d $(TARGET_DIR)/usr/lib/modules-load.d
++	printf "%s\n" openvfd > $(TARGET_DIR)/usr/lib/modules-load.d/openvfd-r69.conf
++endef
++
++$(eval $(kernel-module))
++$(eval $(generic-package))
+diff --git a/buildroot-external/package/openvfd-r69/openvfd.service b/buildroot-external/package/openvfd-r69/openvfd.service
+new file mode 100644
+index 000000000..a6ce6f70a
+--- /dev/null
++++ b/buildroot-external/package/openvfd-r69/openvfd.service
+@@ -0,0 +1,11 @@
++[Unit]
++Description=OpenVFD front panel
++After=systemd-modules-load.service
++
++[Service]
++ExecStartPre=/usr/bin/modprobe openvfd
++ExecStart=/usr/bin/OpenVFDService
++Restart=on-failure
++
++[Install]
++WantedBy=multi-user.target
+-- 
+2.25.1
+
