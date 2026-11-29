@@ -3,7 +3,7 @@
 **English** | [简体中文](README_CN.md)
 
 An unofficial board port of Home Assistant OS for the **R69MAX (RK3528, ARM64 TV box)**.
-This repository contains **10 patches**. Apply them in order to the official
+This repository contains **11 patches**. Apply them in order to the official
 [operating-system](https://github.com/home-assistant/operating-system) source to
 reproduce the complete board support and build a flashable SD card image, an
 eMMC installer bundle, and a board-specific OTA bundle.
@@ -136,6 +136,7 @@ commit and **must be applied in numeric order**.
 | 08 | [0008-add-sshd-service-in-native-linux.patch](patches/0008-add-sshd-service-in-native-linux.patch) | Native host OpenSSH, root password and host key persistence, A/B boot script `uboot-ab.ush`, RAUC templates and image script changes, tests and verification docs |
 | 09 | [0009-enter-the-sd-card-node-for-burning.patch](patches/0009-enter-the-sd-card-node-for-burning.patch) | SD flashing script asks for/confirms the target device node to reduce mistaken writes |
 | 10 | [0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch](patches/0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch) | `fix-hassio-dns` systemd timer/service to self-heal `hassio_dns` and mDNS startup hangs |
+| 11 | [0011-build-default-the-cache-to-the-sibling-cache-directory.patch](patches/0011-build-default-the-cache-to-the-sibling-cache-directory.patch) | Build scripts: default the cache to the sibling `cache/` directory (`../cache`) instead of `$HOME/hassos-cache`; `build-r69-rk3528.sh` exports `CACHE_DIR` so the container mounts that directory |
 
 > The patches contain source and scripts only. They do **not** include the
 > U-Boot source tarball or the development signing keys; prepare those on the
@@ -172,7 +173,7 @@ Place this repository's `patches/` directory anywhere, then run:
 git config user.name  "Your Name"
 git config user.email "you@example.com"
 
-# Apply from the repository root; the glob expands 0001..0010 in filename order
+# Apply from the repository root; the glob expands 0001..0011 in filename order
 git am /path/to/repo-for-github/patches/*.patch
 ```
 
@@ -183,22 +184,23 @@ Applying: draft of rk3528-r69max config
 Applying: working commit 20261115 ...
 ...
 Applying: fix(haos): self-heal hassio_dns mdns startup hang
+Applying: build: default the cache to the sibling ../cache directory
 ```
 
 Check the result:
 
 ```bash
-git log --oneline -10     # should show the 10 commits
+git log --oneline -11     # should show the 11 commits
 git status --short        # should be empty
 ```
 
 Optional consistency check: the resulting tree object should be
-`321c64b5bc552001365a5cdb79876d19890aba5b`, identical to the original
-development tree:
+`dd3c5b340705fc01e5d7bb0442a8c49123fc907e` — the original development tree
+`321c64b5bc552001365a5cdb79876d19890aba5b` plus the patch 11 build-script fix:
 
 ```bash
 git rev-parse HEAD^{tree}
-# 321c64b5bc552001365a5cdb79876d19890aba5b
+# dd3c5b340705fc01e5d7bb0442a8c49123fc907e
 ```
 
 `git apply` also works if you only want the content without the commit
@@ -269,13 +271,14 @@ ls -l /dev/loop-control
 ### 2.3 Cache Directory
 
 All downloads, ccache, and the dind image live in one cache directory. This
-port recommends keeping that directory **inside the project folder** instead of
-the default `$HOME/hassos-cache`, so source, cache, and build output can be
-moved, backed up, or deleted together:
+port keeps that directory **inside the project folder**, next to the source tree
+(`../cache` relative to `operating-system/`), instead of the upstream
+`$HOME/hassos-cache` default, so source, cache, and build output can be moved,
+backed up, or deleted together:
 
 ```bash
-export HAOS_ROOT="$HOME/haos-r69max"
-export CACHE_DIR="$HAOS_ROOT/cache"
+HAOS_ROOT="$HOME/haos-r69max"          # contains operating-system/ and cache/
+export CACHE_DIR="$HAOS_ROOT/cache"    # optional: this is the default location
 mkdir -p "$CACHE_DIR/dl/uboot"
 ```
 
@@ -288,14 +291,16 @@ The layout then looks like:
 ```
 
 `cache/` is a sibling of the source tree and is not part of the git repository,
-so it is never committed. All build scripts read `CACHE_DIR`; **the build and the eMMC bundle step must
-use the same value**. Add the two `export` lines to `~/.bashrc` so every shell
-agrees. If `CACHE_DIR` is not set, the scripts fall back to
-`$HOME/hassos-cache` and will not see the files prepared here.
+so it is never committed. `build-r69-rk3528.sh` resolves this directory
+(`$CACHE_DIR` when set, `../cache` otherwise) and exports it before calling
+`scripts/enter.sh`, which mounts exactly that directory at `/cache`.
+`build-emmc-image.sh` uses the same fallback, so **the build and the eMMC bundle
+step always share one cache**. Set `CACHE_DIR` only when the cache must live
+outside the project folder.
 
 ### 2.4 First Build on a New Machine: the 2 Cache Files
 
-On a **new machine** or with an **empty `$CACHE_DIR`**, the following 2 files
+On a **new machine** or with an **empty cache directory**, the following 2 files
 are not produced by `git clone`, `git am`, or Buildroot and must be prepared
 before the first build. They are **not** part of this repository; the build
 scripts check for them.
@@ -388,10 +393,11 @@ cd ~/haos-r69max/operating-system
 ./build-r69-rk3528.sh
 ```
 
-Run it in a shell where `CACHE_DIR` points to the local cache from 2.3. Run as
-a regular user; the script switches to the repository root and then:
+Run it as a regular user. The script resolves the cache directory from 2.3
+(`$CACHE_DIR` when set, otherwise `../cache`), exports it for
+`scripts/enter.sh`, switches to the repository root and then:
 
-1. Checks that `$CACHE_DIR/docker-29.8.2-dind.qtrhUO.tar` exists.
+1. Checks that `docker-29.8.2-dind.qtrhUO.tar` exists in that cache directory.
 2. Starts the `hassos:local` container through `scripts/enter.sh`
    (`--privileged`, repository mounted at `/build`, cache at `/cache`).
 3. Starts `dockerd` in the container, loads, and tags the dind image.
@@ -437,9 +443,12 @@ make O=output_rk3528_r69max rk3528_r69max-config
 make O=output_rk3528_r69max rk3528_r69max
 ```
 
-The upstream entry point also works if you ensure the dind image is available:
+`scripts/enter.sh` can also be called directly, but it falls back to
+`$HOME/hassos-cache`; export `CACHE_DIR` first so it mounts the same cache as
+the build script:
 
 ```bash
+export CACHE_DIR=/path/to/cache
 ./scripts/enter.sh bash
 ```
 
@@ -540,7 +549,7 @@ From the successfully built repository root:
   emmc-bundle-$(date +%Y%m%d)
 ```
 
-Run it with the same `CACHE_DIR` as the build.
+It uses the same cache as the build (`$CACHE_DIR` when set, otherwise `../cache`).
 
 Arguments: the first is the full-disk SD image `.img.xz`; the second is a
 **non-existing** output directory (the script uses `[[ ! -e $bundle ]]` and

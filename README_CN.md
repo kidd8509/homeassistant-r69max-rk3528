@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 面向 **R69MAX（RK3528，ARM64 TV Box）** 的 Home Assistant OS 非官方板级移植。
-本仓库只包含 **10 个补丁**，按顺序应用到 Home Assistant 官方
+本仓库只包含 **11 个补丁**，按顺序应用到 Home Assistant 官方
 [operating-system](https://github.com/home-assistant/operating-system) 源码后，
 即可得到与本项目开发树一致的完整板级支持，并编译出可烧录的 SD 卡镜像、eMMC
 安装包和本板 OTA 包。
@@ -126,6 +126,7 @@ sha256sum -c SHA256SUMS
 | 08 | [0008-add-sshd-service-in-native-linux.patch](patches/0008-add-sshd-service-in-native-linux.patch) | 主机原生 OpenSSH、root 密码/主机密钥持久化、A/B 引导脚本 `uboot-ab.ush`、RAUC 模板与镜像脚本改造、测试与验收文档 |
 | 09 | [0009-enter-the-sd-card-node-for-burning.patch](patches/0009-enter-the-sd-card-node-for-burning.patch) | SD 烧录脚本支持确认目标设备节点，减少误写 |
 | 10 | [0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch](patches/0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch) | 新增 `fix-hassio-dns` systemd timer/service，自愈 `hassio_dns` 与 mDNS 启动挂起 |
+| 11 | [0011-build-default-the-cache-to-the-sibling-cache-directory.patch](patches/0011-build-default-the-cache-to-the-sibling-cache-directory.patch) | 编译脚本：缓存目录默认改为源码同级的 `cache/`（`../cache`），不再回退 `$HOME/hassos-cache`；`build-r69-rk3528.sh` 导出 `CACHE_DIR`，让容器挂载同一目录 |
 
 > 补丁只包含源码和脚本，**不包含** U-Boot 源码包和开发签名密钥，
 > 这些需要在构建机本地准备，见下一节。
@@ -160,7 +161,7 @@ git submodule update --init --recursive
 git config user.name  "Your Name"
 git config user.email "you@example.com"
 
-# 从仓库根目录应用，通配符会按文件名顺序展开 0001..0010
+# 从仓库根目录应用，通配符会按文件名顺序展开 0001..0011
 git am /path/to/repo-for-github/patches/*.patch
 ```
 
@@ -171,21 +172,23 @@ git am /path/to/repo-for-github/patches/*.patch
 应用：working commit 20261115 ...
 ...
 应用：fix(haos): self-heal hassio_dns mdns startup hang
+应用：build: default the cache to the sibling ../cache directory
 ```
 
 检查：
 
 ```bash
-git log --oneline -10     # 应看到上面 10 个提交
+git log --oneline -11     # 应看到上面 11 个提交
 git status --short        # 应为空
 ```
 
 可选的一致性校验：应用后工作树的 tree 对象应为
-`321c64b5bc552001365a5cdb79876d19890aba5b`，与原始开发树完全一致：
+`dd3c5b340705fc01e5d7bb0442a8c49123fc907e`，即原始开发树
+`321c64b5bc552001365a5cdb79876d19890aba5b` 加上第 11 个补丁的脚本修正：
 
 ```bash
 git rev-parse HEAD^{tree}
-# 321c64b5bc552001365a5cdb79876d19890aba5b
+# dd3c5b340705fc01e5d7bb0442a8c49123fc907e
 ```
 
 如果只想看内容而不保留提交历史，也可以 `git apply`；但推荐 `git am`，
@@ -250,13 +253,14 @@ ls -l /dev/loop-control
 
 ### 2.3 缓存目录
 
-所有下载、ccache 和 dind 镜像都放在同一个缓存目录。本项目建议把缓存放在
-**项目文件夹内**，而不是默认的 `$HOME/hassos-cache`，这样源码、缓存和编译
-输出可以一起移动、备份或删除：
+所有下载、ccache 和 dind 镜像都放在同一个缓存目录。本项目把缓存放在
+**项目文件夹内**、与源码目录同级（相对 `operating-system/` 即 `../cache`），
+而不是上游默认的 `$HOME/hassos-cache`，这样源码、缓存和编译输出可以一起移动、
+备份或删除：
 
 ```bash
-export HAOS_ROOT="$HOME/haos-r69max"
-export CACHE_DIR="$HAOS_ROOT/cache"
+HAOS_ROOT="$HOME/haos-r69max"          # 内含 operating-system/ 和 cache/
+export CACHE_DIR="$HAOS_ROOT/cache"    # 可选：export 的值就是默认位置
 mkdir -p "$CACHE_DIR/dl/uboot"
 ```
 
@@ -268,14 +272,15 @@ mkdir -p "$CACHE_DIR/dl/uboot"
 └── cache/              # 下载、ccache、dind tar
 ```
 
-`cache/` 与源码目录同级，不在 git 仓库内，不会被误提交。三个脚本都读取
-`CACHE_DIR`；**编译和生成 eMMC 包时必须使用同一个值**。
-建议把两行 export 写入 `~/.bashrc`，保证每个终端一致。如果运行时没有设置
-`CACHE_DIR`，脚本会回退到 `$HOME/hassos-cache`，就找不到这里准备的文件。
+`cache/` 与源码目录同级，不在 git 仓库内，不会被误提交。
+`build-r69-rk3528.sh` 会解析这个目录（设置了 `CACHE_DIR` 就用它，否则用
+`../cache`）并导出给 `scripts/enter.sh`，由后者把它挂到容器的 `/cache`；
+`build-emmc-image.sh` 使用同一套回退规则，因此**编译和生成 eMMC 包始终共用
+同一个缓存**。只有在缓存必须放在项目文件夹之外时，才需要设置 `CACHE_DIR`。
 
 ### 2.4 全新机器首次构建：缓存中的 2 个文件
 
-在**全新机器**或**空的 `$CACHE_DIR`** 上，下面 2 个文件不会由 `git clone`、
+在**全新机器**或**空的缓存目录**上，下面 2 个文件不会由 `git clone`、
 `git am` 或 Buildroot 自动生成，必须在第一次编译前准备好。它们都**不在本仓库中**，
 构建脚本会检查它们。
 
@@ -359,10 +364,10 @@ cd ~/haos-r69max/operating-system
 ./build-r69-rk3528.sh
 ```
 
-请在已按 2.3 设置 `CACHE_DIR` 的终端中运行。脚本以普通用户运行，会先切换到
-仓库根目录，然后：
+脚本以普通用户运行：先按 2.3 解析缓存目录（设置了 `CACHE_DIR` 就用它，否则用
+`../cache`）并导出给 `scripts/enter.sh`，再切换到仓库根目录，然后：
 
-1. 检查 `$CACHE_DIR/docker-29.8.2-dind.qtrhUO.tar` 是否存在。
+1. 检查该缓存目录下 `docker-29.8.2-dind.qtrhUO.tar` 是否存在。
 2. 通过 `scripts/enter.sh` 启动 `hassos:local` 容器（`--privileged`，挂载
    仓库到 `/build`、缓存到 `/cache`）。
 3. 在容器内启动 `dockerd`，加载并标记 dind 镜像。
@@ -405,9 +410,11 @@ make O=output_rk3528_r69max rk3528_r69max-config
 make O=output_rk3528_r69max rk3528_r69max
 ```
 
-也可以直接用官方入口（需要自行确保 dind 镜像可用）：
+也可以直接调用官方入口，但它会回退到 `$HOME/hassos-cache`；先导出
+`CACHE_DIR`，才能和编译脚本挂载同一个缓存：
 
 ```bash
+export CACHE_DIR=/path/to/cache
 ./scripts/enter.sh bash
 ```
 
@@ -496,7 +503,7 @@ eMMC 安装不是把 SD 镜像直接 `dd` 到 eMMC：它需要保留 eMMC 前 32
   emmc-bundle-$(date +%Y%m%d)
 ```
 
-运行时使用与编译相同的 `CACHE_DIR`。
+它默认使用与编译相同的缓存目录（设置了 `CACHE_DIR` 就用它，否则用 `../cache`）。
 
 参数：第一个是 SD 整盘镜像 `.img.xz`，第二个是**尚不存在**的输出目录
 （脚本用 `[[ ! -e $bundle ]]` 检查，同名目录已存在时会直接退出，请换名或先删除）。

@@ -1,0 +1,51 @@
+From 93ab4f8236dbe0ae7d5f2b186f9348e1875f1626 Mon Sep 17 00:00:00 2001
+From: "wang.wang" <jasonstoep0319@gmail.com>
+Date: Sun, 29 Nov 2026 22:01:16 +0800
+Subject: [PATCH 11/11] build: default the cache to the sibling ../cache directory
+
+build-r69-rk3528.sh only used cache_dir for the host-side check of the
+dind tarball; the directory itself was mounted by scripts/enter.sh from
+${CACHE_DIR:-$HOME/hassos-cache}. When CACHE_DIR was not exported, the
+container got an empty /cache and the build stopped with:
+
+    open /cache/docker-29.8.2-dind.qtrhUO.tar: no such file or directory
+
+Resolve ../cache and export CACHE_DIR, so enter.sh mounts exactly the
+directory the script checks and Buildroot keeps its dl/ and cc/ cache.
+CACHE_DIR still overrides the default. build-emmc-image.sh uses the same
+fallback, so the build and the eMMC bundle step share one cache.
+---
+ build-emmc-image.sh | 2 +-
+ build-r69-rk3528.sh | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/build-emmc-image.sh b/build-emmc-image.sh
+index af30f595e..a81277e7d 100755
+--- a/build-emmc-image.sh
++++ b/build-emmc-image.sh
+@@ -4,7 +4,7 @@ export LC_ALL=C
+ cd "$(dirname "$0")"
+ repo=$PWD
+ board=$repo/buildroot-external/board/rockchip/rk3528_r69max
+-cache=${CACHE_DIR:-$HOME/hassos-cache}
++cache="$(realpath -m -- "${CACHE_DIR:-$PWD/../cache}")"
+ if [[ $# != 2 ]]; then
+     echo "Usage: $0 HAOS_IMG_XZ NEW_BUNDLE_DIRECTORY" >&2
+     exit 2
+diff --git a/build-r69-rk3528.sh b/build-r69-rk3528.sh
+index fffedd56d..860529c87 100755
+--- a/build-r69-rk3528.sh
++++ b/build-r69-rk3528.sh
+@@ -2,7 +2,8 @@
+ set -euo pipefail
+ 
+ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+-cache_dir="${CACHE_DIR:-$HOME/hassos-cache}"
++cache_dir="$(realpath --canonicalize-missing -- "${CACHE_DIR:-$PWD/../cache}")"
++export CACHE_DIR="$cache_dir"
+ archive=docker-29.8.2-dind.qtrhUO.tar
+ if [[ ! -r "$cache_dir/$archive" ]]; then
+     printf 'Missing cached Docker image archive: %s\n' "$cache_dir/$archive" >&2
+-- 
+2.25.1
+
