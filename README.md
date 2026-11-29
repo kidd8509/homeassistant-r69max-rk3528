@@ -38,6 +38,7 @@ eMMC installer bundle, and a board-specific OTA bundle.
 ## Table of Contents
 
 - [Download](#download)
+- [Documentation](#documentation)
 - [Features and Verification Status](#features-and-verification-status)
 - [Patch List](#patch-list)
 - [1. Download the Base Source and Apply Patches](#1-download-the-base-source-and-apply-patches)
@@ -70,6 +71,15 @@ release ships it compressed as `haos-r69max-emmc.img.xz`. Before installing:
 xz -dk haos-r69max-emmc.img.xz
 sha256sum -c SHA256SUMS
 ```
+
+## Documentation
+
+Step-by-step guides live on the blog. Every screenshot in them comes from a running R69MAX:
+
+- **Onboarding Home Assistant** — [English](https://blog.stoepfarm.cn/homeassistant/onboarding/) · [简体中文](https://blog.stoepfarm.cn/zh/homeassistant/onboarding/)
+- **Adding WLAN** — [English](https://blog.stoepfarm.cn/homeassistant/wlan/) · [简体中文](https://blog.stoepfarm.cn/zh/homeassistant/wlan/)
+
+Everything specific to this board — patches, build, flashing, OTA — stays in this README.
 
 ## Features and Verification Status
 

@@ -34,6 +34,7 @@
 ## 目录
 
 - [下载](#下载)
+- [文档](#文档)
 - [特性与验证状态](#特性与验证状态)
 - [补丁清单](#补丁清单)
 - [一、下载基础源码并应用补丁](#一下载基础源码并应用补丁)
@@ -66,6 +67,15 @@ GitHub 单个 release asset 上限为 2 GiB，原始 eMMC 镜像为 2.2 GiB，�
 xz -dk haos-r69max-emmc.img.xz
 sha256sum -c SHA256SUMS
 ```
+
+## 文档
+
+分步指南在博客上，截图全部来自真实 R69MAX 的实测：
+
+- **初始化 Home Assistant** — [English](https://blog.stoepfarm.cn/homeassistant/onboarding/) · [简体中文](https://blog.stoepfarm.cn/zh/homeassistant/onboarding/)
+- **添加 WLAN** — [English](https://blog.stoepfarm.cn/homeassistant/wlan/) · [简体中文](https://blog.stoepfarm.cn/zh/homeassistant/wlan/)
+
+与本板相关的内容（补丁、编译、烧录、OTA）仍在本文下面的章节里。
 
 ## 特性与验证状态
 
