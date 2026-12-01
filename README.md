@@ -3,7 +3,7 @@
 **English** | [简体中文](README_CN.md)
 
 An unofficial board port of Home Assistant OS for the **R69MAX (RK3528, ARM64 TV box)**.
-This repository contains **11 patches**. Apply them in order to the official
+This repository contains **12 patches**. Apply them in order to the official
 [operating-system](https://github.com/home-assistant/operating-system) source to
 reproduce the complete board support and build a flashable SD card image, an
 eMMC installer bundle, and a board-specific OTA bundle.
@@ -137,6 +137,7 @@ commit and **must be applied in numeric order**.
 | 09 | [0009-enter-the-sd-card-node-for-burning.patch](patches/0009-enter-the-sd-card-node-for-burning.patch) | SD flashing script asks for/confirms the target device node to reduce mistaken writes |
 | 10 | [0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch](patches/0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch) | `fix-hassio-dns` systemd timer/service to self-heal `hassio_dns` and mDNS startup hangs |
 | 11 | [0011-build-default-the-cache-to-the-sibling-cache-directory.patch](patches/0011-build-default-the-cache-to-the-sibling-cache-directory.patch) | Build scripts: default the cache to the sibling `cache/` directory (`../cache`) instead of `$HOME/hassos-cache`; `build-r69-rk3528.sh` exports `CACHE_DIR` so the container mounts that directory |
+| 12 | [0012-fix-haos-raise-zram-backed-tmp-to-256m-for-docker-exec.patch](patches/0012-fix-haos-raise-zram-backed-tmp-to-256m-for-docker-exec.patch) | Raise the zram-backed `/tmp` from 16 MiB to 256 MiB so `docker exec` / the `ha` CLI / runc do not fail with ENOSPC |
 
 > The patches contain source and scripts only. They do **not** include the
 > U-Boot source tarball or the development signing keys; prepare those on the
@@ -173,7 +174,7 @@ Place this repository's `patches/` directory anywhere, then run:
 git config user.name  "Your Name"
 git config user.email "you@example.com"
 
-# Apply from the repository root; the glob expands 0001..0011 in filename order
+# Apply from the repository root; the glob expands 0001..0012 in filename order
 git am /path/to/repo-for-github/patches/*.patch
 ```
 
@@ -185,18 +186,19 @@ Applying: working commit 20261115 ...
 ...
 Applying: fix(haos): self-heal hassio_dns mdns startup hang
 Applying: build: default the cache to the sibling ../cache directory
+Applying: fix(haos): raise zram-backed /tmp to 256M for docker exec
 ```
 
 Check the result:
 
 ```bash
-git log --oneline -11     # should show the 11 commits
+git log --oneline -12     # should show the 12 commits
 git status --short        # should be empty
 ```
 
 Optional consistency check: the resulting tree object should be
-`dd3c5b340705fc01e5d7bb0442a8c49123fc907e` — the original development tree
-`321c64b5bc552001365a5cdb79876d19890aba5b` plus the patch 11 build-script fix:
+`eea20e2fd30cea2f4110b787b8bc33badc346bc8` — the original development tree
+`321c64b5bc552001365a5cdb79876d19890aba5b` plus the patch 11 build-script fix and the patch 12 zram `/tmp` fix:
 
 ```bash
 git rev-parse HEAD^{tree}

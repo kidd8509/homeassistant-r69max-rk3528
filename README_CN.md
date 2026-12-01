@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 面向 **R69MAX（RK3528，ARM64 TV Box）** 的 Home Assistant OS 非官方板级移植。
-本仓库只包含 **11 个补丁**，按顺序应用到 Home Assistant 官方
+本仓库只包含 **12 个补丁**，按顺序应用到 Home Assistant 官方
 [operating-system](https://github.com/home-assistant/operating-system) 源码后，
 即可得到与本项目开发树一致的完整板级支持，并编译出可烧录的 SD 卡镜像、eMMC
 安装包和本板 OTA 包。
@@ -127,6 +127,7 @@ sha256sum -c SHA256SUMS
 | 09 | [0009-enter-the-sd-card-node-for-burning.patch](patches/0009-enter-the-sd-card-node-for-burning.patch) | SD 烧录脚本支持确认目标设备节点，减少误写 |
 | 10 | [0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch](patches/0010-fix-haos-self-heal-hassio_dns-mdns-startup-hang.patch) | 新增 `fix-hassio-dns` systemd timer/service，自愈 `hassio_dns` 与 mDNS 启动挂起 |
 | 11 | [0011-build-default-the-cache-to-the-sibling-cache-directory.patch](patches/0011-build-default-the-cache-to-the-sibling-cache-directory.patch) | 编译脚本：缓存目录默认改为源码同级的 `cache/`（`../cache`），不再回退 `$HOME/hassos-cache`；`build-r69-rk3528.sh` 导出 `CACHE_DIR`，让容器挂载同一目录 |
+| 12 | [0012-fix-haos-raise-zram-backed-tmp-to-256m-for-docker-exec.patch](patches/0012-fix-haos-raise-zram-backed-tmp-to-256m-for-docker-exec.patch) | 把 zram 承载的 `/tmp` 从 16 MiB 提升到 256 MiB，避免 `docker exec` / `ha` CLI / runc 因 ENOSPC 失败 |
 
 > 补丁只包含源码和脚本，**不包含** U-Boot 源码包和开发签名密钥，
 > 这些需要在构建机本地准备，见下一节。
@@ -161,7 +162,7 @@ git submodule update --init --recursive
 git config user.name  "Your Name"
 git config user.email "you@example.com"
 
-# 从仓库根目录应用，通配符会按文件名顺序展开 0001..0011
+# 从仓库根目录应用，通配符会按文件名顺序展开 0001..0012
 git am /path/to/repo-for-github/patches/*.patch
 ```
 
@@ -173,18 +174,19 @@ git am /path/to/repo-for-github/patches/*.patch
 ...
 应用：fix(haos): self-heal hassio_dns mdns startup hang
 应用：build: default the cache to the sibling ../cache directory
+应用：fix(haos): raise zram-backed /tmp to 256M for docker exec
 ```
 
 检查：
 
 ```bash
-git log --oneline -11     # 应看到上面 11 个提交
+git log --oneline -12     # 应看到上面 12 个提交
 git status --short        # 应为空
 ```
 
 可选的一致性校验：应用后工作树的 tree 对象应为
-`dd3c5b340705fc01e5d7bb0442a8c49123fc907e`，即原始开发树
-`321c64b5bc552001365a5cdb79876d19890aba5b` 加上第 11 个补丁的脚本修正：
+`eea20e2fd30cea2f4110b787b8bc33badc346bc8`，即原始开发树
+`321c64b5bc552001365a5cdb79876d19890aba5b` 加上第 11 个补丁的脚本修正和第 12 个补丁的 zram `/tmp` 修正：
 
 ```bash
 git rev-parse HEAD^{tree}

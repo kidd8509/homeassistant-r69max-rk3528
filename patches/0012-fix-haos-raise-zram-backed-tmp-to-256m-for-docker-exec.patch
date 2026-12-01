@@ -1,0 +1,25 @@
+From 5cc99ff71b23466240a268d676f14a13fe0c7b9d Mon Sep 17 00:00:00 2001
+From: Jason <jason@localhost>
+Date: Tue, 1 Dec 2026 08:23:03 +0800
+Subject: [PATCH] fix(haos): raise zram-backed /tmp to 256M for docker exec
+
+Upstream HAOS creates /tmp as a 16 MiB ext4 on zram. Once it fills, docker exec (the ha CLI and runc) fails with ENOSPC. Add a board drop-in that raises the size to 256 MiB; zram allocates compressed memory on demand, so this does not reserve 256 MiB of RAM.
+---
+ .../usr/lib/systemd/system/zram-tmp.service.d/50-size.conf   | 5 +++++
+ 1 file changed, 5 insertions(+)
+ create mode 100644 buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/zram-tmp.service.d/50-size.conf
+
+diff --git a/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/zram-tmp.service.d/50-size.conf b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/zram-tmp.service.d/50-size.conf
+new file mode 100644
+index 000000000..e230c5156
+--- /dev/null
++++ b/buildroot-external/board/rockchip/rk3528_r69max/rootfs-overlay/usr/lib/systemd/system/zram-tmp.service.d/50-size.conf
+@@ -0,0 +1,5 @@
++# R69MAX: 上游 /tmp 为 16M zram(ext4)，写满后 docker exec（即 `ha` CLI、runc）
++# 会以 ENOSPC 失败。提升到 256M；zram 按实际写入分配压缩内存，不预占 RAM。
++[Service]
++ExecStart=
++ExecStart=/usr/libexec/haos-zram -t fs -m tmp -s 256M
+-- 
+2.25.1
+
