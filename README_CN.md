@@ -50,7 +50,7 @@
 ## 下载
 
 预编译产物见
-[Release v1.0](https://github.com/kidd8509/homeassistant-r69max-rk3528/releases/tag/v1.0)：
+[Release v1.1](https://github.com/kidd8509/homeassistant-r69max-rk3528/releases/tag/v1.1)：
 
 | 文件 | 用途 |
 | --- | --- |

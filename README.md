@@ -54,7 +54,7 @@ eMMC installer bundle, and a board-specific OTA bundle.
 ## Download
 
 Prebuilt assets are attached to
-[Release v1.0](https://github.com/kidd8509/homeassistant-r69max-rk3528/releases/tag/v1.0):
+[Release v1.1](https://github.com/kidd8509/homeassistant-r69max-rk3528/releases/tag/v1.1):
 
 | Asset | Purpose |
 | --- | --- |
